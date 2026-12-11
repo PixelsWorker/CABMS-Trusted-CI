@@ -1,0 +1,69 @@
+name: Trusted controller disposable act smoke
+on:
+  workflow_dispatch:
+jobs:
+  isolated-candidate-smoke:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.50.0-noble
+      options: >-
+        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL
+        --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --security-opt no-new-privileges
+        --tmpfs /tmp:rw,nosuid,nodev,size=512m
+    steps:
+      - name: Prepare synthetic candidate fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/candidate /tmp/trusted /tmp/aqa /tmp/browser /tmp/sanitized
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate/
+          printf '{"policy":"unchanged"}\n' > /tmp/trusted/policy.json
+          chmod 444 /tmp/trusted/policy.json
+          chmod 555 /tmp/trusted
+          mkdir -p /tmp/npm-cache
+          chown -R 65534:65534 /tmp/candidate /tmp/aqa /tmp/browser /tmp/npm-cache
+          chown root:root /tmp/sanitized
+          chmod 700 /tmp/sanitized
+
+      - name: Run lockfile install and candidate assertions unprivileged
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /tmp/candidate
+          run_candidate() {
+            setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+              --reuid=65534 --regid=65534 --clear-groups \
+              env HOME=/tmp/candidate-home npm_config_cache=/tmp/npm-cache "$@"
+          }
+          run_candidate npm ci --offline --ignore-scripts --no-audit --no-fund
+          run_candidate node -e 'const fs=require("node:fs");if(process.cwd()!=="/tmp/candidate")process.exit(10);if(process.getuid()!==65534)process.exit(11);const s=fs.readFileSync("/proc/self/status","utf8");if(!/^CapEff:\s+0+$/m.test(s)||!/^CapBnd:\s+0+$/m.test(s))process.exit(12);if(process.env.GITHUB_TOKEN||process.env.ACTIONS_RUNTIME_TOKEN)process.exit(13);if(fs.existsSync("/var/run/docker.sock"))process.exit(14);fs.writeFileSync("/tmp/aqa/report.json",JSON.stringify({outcome:"PASS",token:"test-secret-value",header:"Cookie: session=secretA; other=secretB",log:"GITHUB_TOKEN=ghp_testtokenvalue0123456789",path:process.cwd()}));'
+          run_candidate python3 - <<'PY'
+          import struct, zlib
+          def chunk(kind, data):
+              return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+          png = (b'\x89PNG\r\n\x1a\n' +
+                 chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) +
+                 chunk(b'tEXt', b'comment\x00token=test-image-secret-value') +
+                 chunk(b'IDAT', zlib.compress(b'\x00\x00\x00\x00')) + chunk(b'IEND', b''))
+          open('/tmp/browser/failure.png', 'wb').write(png)
+          PY
+          if run_candidate sh -c 'printf compromised >> /tmp/trusted/policy.json'; then
+            echo "candidate unexpectedly modified the trusted policy" >&2
+            exit 12
+          fi
+          test "$(cat /tmp/trusted/policy.json)" = '{"policy":"unchanged"}'
+
+      - name: Sanitize fixture evidence as trusted root
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/src/sanitize-evidence.py" /tmp/aqa /tmp/browser /tmp/sanitized
+          grep -q '\[REDACTED\]' /tmp/sanitized/report.json
+          ! grep -q 'test-secret-value' /tmp/sanitized/report.json
+          ! grep -Eq 'secretA|secretB|ghp_testtokenvalue' /tmp/sanitized/report.json
+          python3 - <<'PY'
+          data = open('/tmp/sanitized/browser/failure.png', 'rb').read()
+          assert data.startswith(b'\x89PNG\r\n\x1a\n')
+          assert b'tEXt' not in data and b'test-image-secret-value' not in data
+          PY

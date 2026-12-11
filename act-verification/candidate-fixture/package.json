@@ -1,0 +1,6 @@
+{
+  "name": "cabms-trusted-ci-act-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Disposable candidate fixture for the trusted CI act smoke test"
+}

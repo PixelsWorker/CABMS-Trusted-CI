@@ -1,0 +1,22 @@
+name = "cabms-trusted-ci-controller"
+main = "src/index.mjs"
+compatibility_date = "2026-12-11"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "GATE_STATE"
+class_name = "GateState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GateState"]
+
+[vars]
+CONTROL_REPO = "PixelsWorker/CABMS-Trusted-CI"
+TARGET_REPO = "PixelsWorker/CABMS"
+TARGET_BASE = "dev"

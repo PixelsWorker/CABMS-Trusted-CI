@@ -1,0 +1,197 @@
+# Draft for .github/workflows/gate1.yml in PixelsWorker/CABMS-Trusted-CI.
+# This is generalized to every open CABMS PR targeting dev, not PR #37 only.
+# Control-repository default branch protections and manager review are required.
+name: CABMS Trusted CI Gate 1
+on:
+  repository_dispatch:
+    types: [cabms_trusted_gate1]
+permissions: {}
+jobs:
+  trusted-inputs:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout protected control source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Verify pinned trusted inputs and prepare handoff artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz
+          BUNDLE_SHA256=edeefa0007401688ff489ad77c361334f25fee3c5b7d6abae78118d177d63d6d
+          AQA_SHA256=b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce
+          echo "$BUNDLE_SHA256  $BUNDLE" | sha256sum -c -
+          rm -rf /tmp/cabms-gate-inputs
+          mkdir -p /tmp/cabms-gate-inputs/aqa-runner
+          mkdir -p /tmp/cabms-gate-inputs/controller
+          cp src/sanitize-evidence.py /tmp/cabms-gate-inputs/controller/sanitize-evidence.py
+          tar -xzf "$BUNDLE" -C /tmp/cabms-gate-inputs
+          curl --fail --location --silent --show-error \
+            -o /tmp/universal-adversarial-qa-v0.4.zip \
+            https://github.com/chinedigitaldeveloper-ui/universal-adversarial-qa/releases/download/v0.4.0/universal-adversarial-qa-v0.4.zip
+          echo "$AQA_SHA256  /tmp/universal-adversarial-qa-v0.4.zip" | sha256sum -c -
+          unzip -q /tmp/universal-adversarial-qa-v0.4.zip -d /tmp/cabms-gate-inputs/aqa-runner
+          tar -C /tmp -czf /tmp/cabms-gate-inputs.tar.gz cabms-gate-inputs
+
+      - name: Preserve only verified trusted inputs for the isolated job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trusted-gate-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/cabms-gate-inputs.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  isolated-candidate:
+    needs: trusted-inputs
+    if: needs.trusted-inputs.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e
+      options: >-
+        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --security-opt no-new-privileges --read-only
+        --tmpfs /tmp:rw,nosuid,nodev,size=4g
+    steps:
+      - name: Download verified inputs from this workflow run
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
+        with:
+          name: trusted-gate-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: trusted-gate-inputs
+
+      - name: Prepare root-owned trusted policy and disposable toolchain
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          BASE_SHA: ${{ github.event.client_payload.base_sha }}
+          PR_NUMBER: ${{ github.event.client_payload.pr_number }}
+          TARGET_REPO: ${{ github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_REPO" == "PixelsWorker/CABMS" ]]
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+          mkdir -p /tmp/cabms-trusted /tmp/node-toolchain /tmp/python-toolchain
+          tar -xzf trusted-gate-inputs/cabms-gate-inputs.tar.gz -C /tmp
+          mv /tmp/cabms-gate-inputs /tmp/cabms-trusted/inputs
+          chown -R root:root /tmp/cabms-trusted
+          chmod -R a-w /tmp/cabms-trusted
+
+          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.xz
+          curl --fail --location --silent --show-error \
+            -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
+          echo "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6  /tmp/$NODE_ARCHIVE" | sha256sum -c -
+          tar -xJf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+
+          python3 -m pip install --disable-pip-version-check --no-cache-dir \
+            --target /tmp/python-toolchain/site-packages playwright==1.50.0
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          test "$(/tmp/node-toolchain/node-v24.15.0-linux-x64/bin/node --version)" = "v24.15.0"
+          PYTHONPATH=/tmp/python-toolchain/site-packages python3 --version
+
+          git init /tmp/candidate
+          git -C /tmp/candidate -c credential.helper= fetch --no-tags --filter=blob:none \
+            https://github.com/PixelsWorker/CABMS.git "$BASE_SHA" "$HEAD_SHA"
+          git -C /tmp/candidate checkout --detach "$HEAD_SHA"
+          test "$(git -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
+          git -C /tmp/candidate cat-file -e "$BASE_SHA^{commit}"
+          git -C /tmp/candidate merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null
+          chown -R 65534:65534 /tmp/candidate
+          mkdir -p /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
+          chown -R 65534:65534 /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
+          mkdir -p /tmp/cabms-sanitized
+          chown root:root /tmp/cabms-sanitized
+          chmod 700 /tmp/cabms-sanitized
+          chmod -R a-w /tmp/cabms-trusted /tmp/node-toolchain /tmp/python-toolchain
+          rm -rf trusted-gate-inputs
+
+      - name: Run trusted eight-check policy as an unprivileged user
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          BASE_SHA: ${{ github.event.client_payload.base_sha }}
+        run: |
+          set -euo pipefail
+          cd /tmp/candidate
+          CHROME_PATH=$(PYTHONPATH=/tmp/python-toolchain/site-packages python3 -c \
+            'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          run_candidate() {
+            setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+              --reuid=65534 --regid=65534 --clear-groups \
+              env HOME=/tmp/candidate-home \
+                PATH=/tmp/node-toolchain/node-v24.15.0-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                PYTHONPATH=/tmp/python-toolchain/site-packages npm_config_cache=/tmp/npm-cache \
+                PLAYWRIGHT_BROWSERS_PATH=/ms-playwright CABMS_CHROME_PATH="$CHROME_PATH" \
+                CABMS_QA_TRUSTED_ROOT=/tmp/cabms-trusted/inputs/trusted-check-inputs \
+                CABMS_COMPLIANCE_BROWSER_OUTPUT=/tmp/cabms-browser-receipts CABMS_RUN_COMPLIANCE_BROWSER=1 \
+                CABMS_DISPOSABLE_D1_TEST=1 WRANGLER_SEND_METRICS=false "$@"
+          }
+
+          run_candidate npm ci --no-audit --no-fund
+          policy_status=0
+          if run_candidate python3 /tmp/cabms-trusted/inputs/aqa-runner/universal-adversarial-qa/qa/aqa.py ci \
+            --base "$BASE_SHA" --policy /tmp/cabms-trusted/inputs/policy.linux-ci.json \
+            --policy-source worktree --out /tmp/aqa-report; then :; else policy_status=$?; fi
+          supplemental_status=0
+          run_suite() {
+            if ! run_candidate node node_modules/tsx/dist/cli.mjs --test "$@"; then supplemental_status=1; fi
+          }
+          run_suite tests/workerd/f06_concurrency.test.ts
+          run_suite tests/workerd/c1_exact_0014.test.ts tests/workerd/windows_local_enrollment.test.ts
+          run_suite tests/workerd/wave1_2_client_journey.test.ts
+          if [ "$policy_status" -ne 0 ] || [ "$supplemental_status" -ne 0 ]; then exit 1; fi
+
+      - name: Stop candidate processes and sanitize failure evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkill -KILL -u 65534 || true
+          python3 /tmp/cabms-trusted/inputs/controller/sanitize-evidence.py \
+            /tmp/aqa-report /tmp/cabms-browser-receipts /tmp/cabms-sanitized
+
+      - name: Upload sanitized detailed reports and browser receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trusted-gate-evidence-${{ github.event.client_payload.pr_number }}-${{ github.event.client_payload.head_sha }}-${{ github.run_attempt }}
+          path: /tmp/cabms-sanitized
+          if-no-files-found: warn
+          retention-days: 14
+
+  trusted-report:
+    if: always()
+    needs: [trusted-inputs, isolated-candidate]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Report isolated job conclusion to the App controller
+        env:
+          CALLBACK_URL: ${{ vars.CABMS_TRUSTED_CI_CALLBACK_URL }}
+          CALLBACK_SECRET: ${{ secrets.CABMS_TRUSTED_CI_CALLBACK_SECRET }}
+          PR_NUMBER: ${{ github.event.client_payload.pr_number }}
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          ATTEMPT_ID: ${{ github.event.client_payload.attempt_id }}
+          SANDBOX_RESULT: ${{ needs.isolated-candidate.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SANDBOX_RESULT" in
+            success) conclusion=success ;;
+            cancelled) conclusion=cancelled ;;
+            *) conclusion=failure ;;
+          esac
+          jq -n --argjson pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --arg attempt "$ATTEMPT_ID" --arg result "$conclusion" \
+            '{pr_number:$pr,head_sha:$sha,attempt_id:$attempt,conclusion:$result}' > /tmp/result.json
+          curl --fail-with-body --silent --show-error --max-time 15 \
+            -H "Authorization: Bearer $CALLBACK_SECRET" -H 'Content-Type: application/json' \
+            --data-binary @/tmp/result.json "$CALLBACK_URL/v1/complete"
