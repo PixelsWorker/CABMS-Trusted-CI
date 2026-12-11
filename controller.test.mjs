@@ -13,12 +13,13 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   const install = workflow.indexOf("run_candidate npm ci");
   assert.match(workflow, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
   assert.match(workflow, /--cap-add FOWNER/);
+  assert.match(workflow, /--tmpfs \/tmp:rw,exec,nosuid,nodev,size=4g/);
   const postInstallMigrationCheck = workflow.lastIndexOf("cabms_verify_migrations.py");
   assert.ok(firstMigrationCheck < install, "migration bytes must be checked before install scripts");
   assert.ok(postInstallMigrationCheck > install, "install scripts must not alter migrations before AQA");
   assert.match(workflow, /NODE_ARCHIVE=node-v24\.15\.0-linux-x64\.tar\.gz/);
   assert.match(workflow, /44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89/);
-  assert.match(workflow, /tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
+  assert.match(workflow, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
   assert.match(workflow, /chmod -R a\+rX \/tmp\/node-toolchain/);
   assert.ok(workflow.indexOf("chmod -R a-w /tmp/candidate/.git") < install, "candidate install scripts must not mutate the immutable Git checkout");
   assert.ok(workflow.indexOf('git -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
@@ -34,11 +35,12 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(hostedProbe, /writable_runner_mounts/);
   assert.match(hostedProbe, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
   assert.match(hostedProbe, /--cap-add FOWNER/);
+  assert.match(hostedProbe, /--tmpfs \/tmp:rw,exec,nosuid,nodev,size=512m/);
   assert.match(hostedProbe, /findmnt -n -o OPTIONS --target \/__e/);
   assert.doesNotMatch(hostedProbe, /for path in \/github \/github\/workspace/);
   assert.match(hostedProbe, /NODE_ARCHIVE=node-v24\.15\.0-linux-x64\.tar\.gz/);
   assert.match(hostedProbe, /44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89/);
-  assert.match(hostedProbe, /tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
+  assert.match(hostedProbe, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
   assert.match(hostedProbe, /chmod -R a\+rX \/tmp\/node-toolchain/);
   assert.match(hostedProbe, /run_candidate python3 - <<'PY'[\s\S]*import struct, zlib[\s\S]*\/tmp\/browser\/failure\.png/);
   const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8");

@@ -58,7 +58,7 @@ jobs:
       options: >-
         --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
         --security-opt no-new-privileges --read-only
-        --tmpfs /tmp:rw,nosuid,nodev,size=4g
+        --tmpfs /tmp:rw,exec,nosuid,nodev,size=4g
     steps:
       - name: Download verified inputs from this workflow run
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
@@ -90,7 +90,7 @@ jobs:
           curl --fail --location --silent --show-error \
             -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
           echo "44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89  /tmp/$NODE_ARCHIVE" | sha256sum -c -
-          tar --no-same-owner --no-same-permissions -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          (umask 022; tar --no-same-owner --no-same-permissions -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain)
           chmod -R a+rX /tmp/node-toolchain
 
           python3 -m pip install --disable-pip-version-check --no-cache-dir \

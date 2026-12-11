@@ -15,7 +15,7 @@ jobs:
         --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add CHOWN --cap-add KILL
         --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
         --security-opt no-new-privileges --read-only
-        --tmpfs /tmp:rw,nosuid,nodev,size=512m
+        --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m
     steps:
       - name: Checkout public control source without persisted credentials
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -29,7 +29,7 @@ jobs:
           NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.gz
           curl --fail --location --silent --show-error -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
           echo "44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89  /tmp/$NODE_ARCHIVE" | sha256sum -c -
-          tar --no-same-owner --no-same-permissions -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          (umask 022; tar --no-same-owner --no-same-permissions -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain)
           chmod -R a+rX /tmp/node-toolchain
           cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate/
           cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-tampered/
