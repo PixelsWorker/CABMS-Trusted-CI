@@ -25,6 +25,8 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.ok(workflow.indexOf('git -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
   assert.match(workflow, /env -i HOME=\/tmp\/candidate-home CI=true/);
   assert.match(workflow, /lock_runner_path "\$GITHUB_WORKSPACE"/);
+  assert.match(workflow, /awk -F '\\t' -v path="\$resolved" '\$3 == path \{ found=1 \} END \{ exit found \? 0 : 1 \}'/);
+  assert.doesNotMatch(workflow, /grep -Fq .*mount_locks/);
   assert.match(workflow, /\/var\/run\/docker\.sock/);
   assert.match(workflow, /sha256sum -c -/);
   const hostedProbe = readFileSync(fileURLToPath(new URL("./act-verification/hosted-isolation-probe.yml", import.meta.url)), "utf8");
@@ -33,6 +35,8 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(hostedProbe, /readable_processes/);
   assert.match(hostedProbe, /run\/containerd\/containerd\.sock/);
   assert.match(hostedProbe, /writable_runner_mounts/);
+  assert.match(hostedProbe, /awk -F '\\t' -v path="\$resolved" '\$3 == path \{ found=1 \} END \{ exit found \? 0 : 1 \}'/);
+  assert.doesNotMatch(hostedProbe, /grep -Fq .*mount_locks/);
   assert.match(hostedProbe, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
   assert.match(hostedProbe, /--cap-add FOWNER/);
   assert.match(hostedProbe, /--tmpfs \/tmp:rw,exec,nosuid,nodev,size=512m/);

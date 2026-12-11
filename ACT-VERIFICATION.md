@@ -46,3 +46,6 @@ The corrected direct Docker test used the cached Playwright v1.50.0 Noble image,
 
 
 The corrected direct Docker test used the cached Playwright v1.50.0 Noble image, the verified Node 24.15.0 archive, outer `umask 077`, inner extraction `umask 022`, and `--tmpfs /tmp:rw,exec,nosuid,nodev`. It ran the fixture lockfile `npm ci --offline --no-audit --no-fund` as UID/GID 65534 with zero capabilities and a clean environment; the fixture `preinstall` marker appeared and Node returned `v24.15.0`. `findmnt` confirmed the candidate path was executable. This local image used cached tag digest `sha256:e46352b075b3c97e226ad9ed27d6999dbc6e7f021ba94b30d833136fcee349f1`, not the production `playwright/python` digest. GitHub-hosted confirmation remains necessary.
+
+
+Hosted run 48885630876 confirmed that candidate code could read the `/__w` parent directory even though nested runner paths had been locked. Root cause: the deduplication test used substring matching, so a stored `/__w/<workspace>` path incorrectly appeared to match `/__w`. The workflow and hosted probe now compare the third tab-separated field for exact path equality. This correction is covered by controller source assertions and awaits a new hosted run.

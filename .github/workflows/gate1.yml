@@ -138,7 +138,7 @@ jobs:
               /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow) ;;
               *) echo "unexpected runner mount path: $resolved" >&2; return 1 ;;
             esac
-            if ! grep -Fq "$(printf '\t%s' "$resolved")" "$mount_locks"; then
+            if ! awk -F '\t' -v path="$resolved" '$3 == path { found=1 } END { exit found ? 0 : 1 }' "$mount_locks"; then
               mode=$(stat -c '%a' "$resolved")
               owner=$(stat -c '%u:%g' "$resolved")
               printf '%s\t%s\t%s\n' "$mode" "$owner" "$resolved" >> "$mount_locks"
