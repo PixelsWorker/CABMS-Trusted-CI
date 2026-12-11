@@ -56,7 +56,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e
       options: >-
-        --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
         --security-opt no-new-privileges --read-only
         --tmpfs /tmp:rw,nosuid,nodev,size=4g
     steps:
@@ -134,7 +134,7 @@ jobs:
             [ -d "$path" ] || return 0
             resolved=$(readlink -f -- "$path")
             case "$resolved" in
-              /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*) ;;
+              /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow) ;;
               *) echo "unexpected runner mount path: $resolved" >&2; return 1 ;;
             esac
             if ! grep -Fq "$(printf '\t%s' "$resolved")" "$mount_locks"; then
@@ -149,7 +149,7 @@ jobs:
             pkill -KILL -u 65534 || true
             while IFS=$'\t' read -r mode owner path; do
               case "$path" in
-                /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*)
+                /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow)
                   chmod "$mode" "$path"
                   chown "$owner" "$path"
                   ;;
@@ -161,9 +161,11 @@ jobs:
           lock_runner_path "${RUNNER_WORKSPACE:-}"
           lock_runner_path "${RUNNER_TEMP:-}"
           lock_runner_path "${RUNNER_TOOL_CACHE:-}"
-          for path in /github /github/workspace /github/file_commands /github/home /github/workflow /__w /__e /__t /_work /opt/hostedtoolcache /home/runner; do
+          for path in /github/home /github/workflow /__w /__t; do
             lock_runner_path "$path"
           done
+          external_mount_options=$(findmnt -n -o OPTIONS --target /__e)
+          case ",$external_mount_options," in *,ro,*) ;; *) echo "runner externals mount must remain read-only" >&2; exit 15 ;; esac
           cd /tmp/candidate
           CHROME_PATH=$(PYTHONPATH=/tmp/python-toolchain/site-packages python3 -c \
             'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
@@ -204,7 +206,7 @@ jobs:
                   pass
               finally:
                   probe.close()
-          runner_mounts = ("/github/workspace", "/github/file_commands", "/github/home", "/__w", "/__e", "/__t", "/_work", "/opt/hostedtoolcache", "/home/runner")
+          runner_mounts = ("/github/home", "/github/workflow", "/__w", "/__t")
           readable = [path for path in runner_mounts if os.path.exists(path) and os.access(path, os.R_OK | os.X_OK)]
           try:
               with open("/proc/1/environ", "rb") as stream:
@@ -244,7 +246,7 @@ jobs:
           if [ -f "$mount_locks" ]; then
             while IFS=$'\t' read -r mode owner path; do
               case "$path" in
-                /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*)
+                /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow)
                   chmod "$mode" "$path"
                   chown "$owner" "$path"
                   ;;
