@@ -28,3 +28,14 @@ Other trusted inputs are pinned and verified before handoff:
 - Python version: 3.12, asserted at runtime.
 
 This is artifact provenance, not a Microsoft build attestation. The digest pins the exact registry manifest bytes. Manager review must decide whether this upstream image provenance and the described container controls satisfy the CABMS threat model. No controller deployment or repository setting change is authorized here.
+
+
+## Controller CI and local fixture image
+
+The controller-only quality workflow uses the Microsoft Playwright Node image, which includes Node v22.13.1 and Python 3.12.3 as observed locally on 2026-12-12. It is pinned to the Linux AMD64 registry manifest:
+
+```text
+mcr.microsoft.com/playwright:v1.50.0-noble@sha256:e46352b075b3c97e226ad9ed27d6999dbc6e7f021ba94b30d833136fcee349f1
+```
+
+`docker buildx imagetools inspect` on 2026-12-12 returned that multi-platform index digest, with Linux AMD64 manifest `sha256:d94ffb32aa7f6041e1e1660c5aeede782c17fe065038938efb5b5d7527862a5c` and Linux ARM64 manifest `sha256:416810b51b701172aaeba539be5b2f0830747a9e9bf9b182f595d87a814bf440`. This image supports controller CI and local Act fixtures; it is separate from the Python runner image used for CABMS Gate 1.

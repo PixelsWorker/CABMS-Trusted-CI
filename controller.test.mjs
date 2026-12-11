@@ -1,7 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { GateState, route } from "./src/index.mjs";
 import { createHmac, generateKeyPairSync } from "node:crypto";
+
+test("trusted workflow verifies migration bytes before candidate install scripts and isolates runner inputs", () => {
+  const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8");
+  const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8");
+  assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
+  const firstMigrationCheck = workflow.indexOf("cabms_verify_migrations.py");
+  const install = workflow.indexOf("run_candidate npm ci");
+  const postInstallMigrationCheck = workflow.lastIndexOf("cabms_verify_migrations.py");
+  assert.ok(firstMigrationCheck < install, "migration bytes must be checked before install scripts");
+  assert.ok(postInstallMigrationCheck > install, "install scripts must not alter migrations before AQA");
+  assert.ok(workflow.indexOf("chmod -R a-w /tmp/candidate/.git") < install, "candidate install scripts must not mutate the immutable Git checkout");
+  assert.ok(workflow.indexOf('git -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
+  assert.match(workflow, /env -i HOME=\/tmp\/candidate-home CI=true/);
+  assert.match(workflow, /lock_runner_path "\$GITHUB_WORKSPACE"/);
+  assert.match(workflow, /\/var\/run\/docker\.sock/);
+  assert.match(workflow, /sha256sum -c -/);
+  const hostedProbe = readFileSync(fileURLToPath(new URL("./act-verification/hosted-isolation-probe.yml", import.meta.url)), "utf8");
+  const registeredProbe = readFileSync(fileURLToPath(new URL("./.github/workflows/hosted-isolation-probe.yml", import.meta.url)), "utf8");
+  assert.equal(registeredProbe, hostedProbe, "registered disposable probe must match its reviewed source");
+  assert.match(hostedProbe, /readable_processes/);
+  assert.match(hostedProbe, /run\/containerd\/containerd\.sock/);
+  assert.match(hostedProbe, /writable_runner_mounts/);
+  for (const suite of [
+    "tests/workerd/f06_concurrency.test.ts",
+    "tests/workerd/c1_exact_0014.test.ts",
+    "tests/workerd/windows_local_enrollment.test.ts",
+    "tests/workerd/wave1_2_client_journey.test.ts",
+  ]) assert.ok(workflow.includes(suite), `missing supplemental suite ${suite}`);
+});
 
 test("webhook rejects an invalid signature before any GitHub call", async () => {
   const body = JSON.stringify({ action: "synchronize", repository: { full_name: "PixelsWorker/CABMS" } });
@@ -142,6 +173,7 @@ function controllerHarness({ currentPullRequest, dispatchFailures = 0, ambiguous
       const id = Number(url.pathname.split("/").at(-1));
       const existing = checkRuns.find((run) => run.id === id);
       if (existing && patchedCheck.status) existing.status = patchedCheck.status;
+      if (existing && patchedCheck.conclusion) existing.conclusion = patchedCheck.conclusion;
       return Response.json({ id, status: patchedCheck.status });
     }
     throw new Error(`Unexpected mock GitHub request: ${method} ${url.pathname}`);
@@ -177,8 +209,31 @@ function controllerHarness({ currentPullRequest, dispatchFailures = 0, ambiguous
       body: eventBody,
     });
   };
+  const signedCheckRunRerequest = (overrides = {}) => {
+    const check = checkRuns.at(-1);
+    const body = JSON.stringify({
+      action: "rerequested",
+      installation: { id: 111 },
+      repository: { full_name: "PixelsWorker/CABMS" },
+      check_run: {
+        name: check.name,
+        external_id: check.external_id,
+        head_sha: "d".repeat(40),
+        status: "completed",
+        conclusion: "failure",
+        app: { id: 12345 },
+        ...overrides,
+      },
+    });
+    const signature = createHmac("sha256", env.WEBHOOK_SECRET).update(body).digest("hex");
+    return new Request("https://controller.invalid/github/webhook", {
+      method: "POST",
+      headers: { "x-github-event": "check_run", "x-hub-signature-256": `sha256=${signature}` },
+      body,
+    });
+  };
   return {
-    env, calls, signedRequest, originalFetch, currentPullRequest,
+    env, calls, signedRequest, signedCheckRunRerequest, originalFetch, currentPullRequest,
     get createdCheckRuns() { return createdCheckRuns; },
     get patchedCheck() { return patchedCheck; },
     get checkRuns() { return checkRuns; },
@@ -273,6 +328,66 @@ test("controller completes a current PR check from the protected workflow result
   } finally {
     globalThis.fetch = harness.originalFetch;
   }
+});
+
+test("a completed failed Gate 1 can be safely re-requested for the same head and base", async () => {
+  const pullRequest = {
+    number: 104,
+    state: "open",
+    head: { sha: "d".repeat(40) },
+    base: { ref: "dev", sha: "e".repeat(40) },
+  };
+  const harness = controllerHarness({ currentPullRequest: pullRequest });
+  try {
+    assert.equal((await route(harness.signedRequest(), harness.env)).status, 202);
+    const firstDispatch = harness.calls.find((call) => call.path.endsWith("/dispatches")).body.client_payload;
+    const failedCompletion = new Request("https://controller.invalid/v1/complete", {
+      method: "POST",
+      headers: { authorization: "Bearer completion-test-secret", "content-type": "application/json" },
+      body: JSON.stringify({
+        pr_number: 104,
+        head_sha: "d".repeat(40),
+        attempt_id: firstDispatch.attempt_id,
+        conclusion: "failure",
+      }),
+    });
+    assert.equal((await route(failedCompletion, harness.env)).status, 204);
+
+    // A duplicate pull_request delivery does not silently restart a completed check.
+    const duplicate = await route(harness.signedRequest(), harness.env);
+    assert.deepEqual(await duplicate.json(), { accepted: true, duplicate: true });
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 1);
+
+    // Only GitHub's signed rerequest for this App-owned failed Gate 1 creates a new attempt.
+    assert.equal((await route(harness.signedCheckRunRerequest(), harness.env)).status, 202);
+    const dispatches = harness.calls.filter((call) => call.path.endsWith("/dispatches"));
+    assert.equal(dispatches.length, 2);
+    assert.notEqual(dispatches[1].body.client_payload.attempt_id, firstDispatch.attempt_id);
+    assert.equal(dispatches[1].body.client_payload.head_sha, "d".repeat(40));
+    assert.equal(dispatches[1].body.client_payload.base_sha, "e".repeat(40));
+
+    // A duplicate rerequest while the new attempt is active remains idempotent.
+    const secondCheckRerequest = await route(harness.signedCheckRunRerequest(), harness.env);
+    assert.deepEqual(await secondCheckRerequest.json(), { accepted: true, duplicate: true });
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 2);
+  } finally { globalThis.fetch = harness.originalFetch; }
+});
+
+test("completed-check retries reject a different GitHub App identity", async () => {
+  const harness = controllerHarness({
+    currentPullRequest: { number: 104, state: "open", head: { sha: "d".repeat(40) }, base: { ref: "dev", sha: "e".repeat(40) } },
+  });
+  try {
+    assert.equal((await route(harness.signedRequest(), harness.env)).status, 202);
+    const dispatch = harness.calls.find((call) => call.path.endsWith("/dispatches")).body.client_payload;
+    assert.equal((await route(new Request("https://controller.invalid/v1/complete", {
+      method: "POST",
+      headers: { authorization: "Bearer completion-test-secret", "content-type": "application/json" },
+      body: JSON.stringify({ pr_number: 104, head_sha: "d".repeat(40), attempt_id: dispatch.attempt_id, conclusion: "failure" }),
+    }), harness.env)).status, 204);
+    assert.equal((await route(harness.signedCheckRunRerequest({ app: { id: 99999 } }), harness.env)).status, 400);
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 1);
+  } finally { globalThis.fetch = harness.originalFetch; }
 });
 
 test("definite dispatch rejection is retryable without weakening check ownership", async () => {

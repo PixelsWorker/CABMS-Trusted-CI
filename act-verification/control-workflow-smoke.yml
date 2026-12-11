@@ -16,13 +16,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/candidate /tmp/trusted /tmp/aqa /tmp/browser /tmp/sanitized
+          mkdir -p /tmp/candidate/migrations /tmp/candidate-tampered/migrations /tmp/candidate-postinstall-tampered/migrations /tmp/candidate-source-tampered/migrations /tmp/trusted /tmp/aqa /tmp/browser /tmp/sanitized /tmp/candidate-home /tmp/npm-cache /tmp/runner-mounted
           cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate/
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-tampered/
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-postinstall-tampered/
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-source-tampered/
+          printf 'CREATE TABLE fixture(id INTEGER);\n' > /tmp/candidate/migrations/0030_fixture.sql
+          cp /tmp/candidate/migrations/0030_fixture.sql /tmp/candidate-tampered/migrations/0030_fixture.sql
+          cp /tmp/candidate/migrations/0030_fixture.sql /tmp/candidate-postinstall-tampered/migrations/0030_fixture.sql
+          cp /tmp/candidate/migrations/0030_fixture.sql /tmp/candidate-source-tampered/migrations/0030_fixture.sql
+          printf 'tracked candidate file\n' > /tmp/candidate/README.md
+          cp /tmp/candidate/README.md /tmp/candidate-source-tampered/README.md
+          printf 'CREATE TABLE altered(id INTEGER);\n' > /tmp/candidate-tampered/migrations/0030_fixture.sql
+          expected=$(sha256sum /tmp/candidate/migrations/0030_fixture.sql | cut -d' ' -f1)
+          printf '%s  0030_fixture.sql\n' "$expected" > /tmp/trusted/migrations.sha256
+          cat > /tmp/trusted/verify-migrations.sh <<'VERIFY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          directory="$1"
+          mapfile -t actual < <(find "$directory" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort)
+          [[ "${actual[*]}" == "0030_fixture.sql" ]]
+          (cd "$directory" && sha256sum -c /tmp/trusted/migrations.sha256)
+          VERIFY
+          chmod 555 /tmp/trusted/verify-migrations.sh
           printf '{"policy":"unchanged"}\n' > /tmp/trusted/policy.json
           chmod 444 /tmp/trusted/policy.json
           chmod 555 /tmp/trusted
+          printf 'host-only fixture\n' > /tmp/runner-mounted/receipt.txt
+          chmod 700 /tmp/runner-mounted
+          for repo in /tmp/candidate /tmp/candidate-source-tampered; do
+            git -C "$repo" init --quiet
+            git -C "$repo" config user.name 'Disposable Fixture'
+            git -C "$repo" config user.email 'fixture@example.invalid'
+            git -C "$repo" add .
+            git -C "$repo" commit --quiet -m 'Synthetic immutable candidate fixture'
+            git -C "$repo" rev-parse HEAD > "$repo.expected-head"
+          done
           mkdir -p /tmp/npm-cache
-          chown -R 65534:65534 /tmp/candidate /tmp/aqa /tmp/browser /tmp/npm-cache
+          chown -R 65534:65534 /tmp/candidate /tmp/candidate-tampered /tmp/candidate-postinstall-tampered /tmp/candidate-source-tampered /tmp/candidate-home /tmp/aqa /tmp/browser /tmp/npm-cache
+          for repo in /tmp/candidate /tmp/candidate-source-tampered; do chown -R root:root "$repo/.git"; chmod -R a-w "$repo/.git"; done
           chown root:root /tmp/sanitized
           chmod 700 /tmp/sanitized
 
@@ -34,10 +66,41 @@ jobs:
           run_candidate() {
             setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
               --reuid=65534 --regid=65534 --clear-groups \
-              env HOME=/tmp/candidate-home npm_config_cache=/tmp/npm-cache "$@"
+              env -i HOME=/tmp/candidate-home CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin npm_config_cache=/tmp/npm-cache "$@"
           }
-          run_candidate npm ci --offline --ignore-scripts --no-audit --no-fund
-          run_candidate node -e 'const fs=require("node:fs");if(process.cwd()!=="/tmp/candidate")process.exit(10);if(process.getuid()!==65534)process.exit(11);const s=fs.readFileSync("/proc/self/status","utf8");if(!/^CapEff:\s+0+$/m.test(s)||!/^CapBnd:\s+0+$/m.test(s))process.exit(12);if(process.env.GITHUB_TOKEN||process.env.ACTIONS_RUNTIME_TOKEN)process.exit(13);if(fs.existsSync("/var/run/docker.sock"))process.exit(14);fs.writeFileSync("/tmp/aqa/report.json",JSON.stringify({outcome:"PASS",token:"test-secret-value",header:"Cookie: session=secretA; other=secretB",log:"GITHUB_TOKEN=ghp_testtokenvalue0123456789",path:process.cwd()}));'
+          if bash /tmp/trusted/verify-migrations.sh /tmp/candidate-tampered/migrations; then
+            echo "tampered candidate unexpectedly passed the trusted migration check" >&2
+            exit 10
+          fi
+          test ! -e /tmp/candidate/install-script-ran
+          bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
+          run_candidate npm ci --offline --no-audit --no-fund
+          test "$(cat /tmp/candidate/install-script-ran)" = yes
+          test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"
+          git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code HEAD --
+          bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
+          cd /tmp/candidate-postinstall-tampered
+          setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+            --reuid=65534 --regid=65534 --clear-groups \
+            env -i HOME=/tmp/candidate-home CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              npm_config_cache=/tmp/npm-cache FIXTURE_CANDIDATE_DIR=/tmp/candidate-postinstall-tampered MUTATE_MIGRATION=1 \
+              npm ci --offline --no-audit --no-fund
+          if bash /tmp/trusted/verify-migrations.sh /tmp/candidate-postinstall-tampered/migrations; then
+            echo "post-install migration mutation unexpectedly passed the trusted check" >&2
+            exit 17
+          fi
+          cd /tmp/candidate-source-tampered
+          setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+            --reuid=65534 --regid=65534 --clear-groups \
+            env -i HOME=/tmp/candidate-home CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              npm_config_cache=/tmp/npm-cache FIXTURE_CANDIDATE_DIR=/tmp/candidate-source-tampered MUTATE_SOURCE=1 \
+              npm ci --offline --no-audit --no-fund
+          if git -c safe.directory=/tmp/candidate-source-tampered -C /tmp/candidate-source-tampered diff --exit-code HEAD --; then
+            echo "tracked source mutation unexpectedly passed the immutable candidate check" >&2
+            exit 18
+          fi
+          cd /tmp/candidate
+          run_candidate node -e 'const fs=require("node:fs");if(process.cwd()!=="/tmp/candidate")process.exit(10);if(process.getuid()!==65534)process.exit(11);const s=fs.readFileSync("/proc/self/status","utf8");if(!/^CapEff:\s+0+$/m.test(s)||!/^CapBnd:\s+0+$/m.test(s))process.exit(12);if(Object.keys(process.env).some(k=>/^(GITHUB_|ACTIONS_|RUNNER_|DOCKER_)/.test(k)||["NODE_AUTH_TOKEN","NPM_TOKEN"].includes(k)))process.exit(13);if(fs.existsSync("/var/run/docker.sock")||fs.existsSync("/run/docker.sock"))process.exit(14);try{fs.accessSync("/tmp/runner-mounted",fs.constants.R_OK|fs.constants.X_OK);process.exit(15)}catch(e){if(e.code!=="EACCES")throw e}fs.writeFileSync("/tmp/aqa/report.json",JSON.stringify({outcome:"PASS",token:"test-secret-value",header:"Cookie: session=secretA; other=secretB",log:"GITHUB_TOKEN=ghp_testtokenvalue0123456789",path:process.cwd()}));'
           run_candidate python3 - <<'PY'
           import struct, zlib
           def chunk(kind, data):

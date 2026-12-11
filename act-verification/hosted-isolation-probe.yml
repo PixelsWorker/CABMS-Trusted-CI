@@ -1,0 +1,195 @@
+name: Trusted CI hosted isolation probe (disposable only)
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-candidate-probe:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e
+      options: >-
+        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL
+        --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --security-opt no-new-privileges --read-only
+        --tmpfs /tmp:rw,nosuid,nodev,size=512m
+    steps:
+      - name: Checkout public control source without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare synthetic candidate fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/candidate/migrations /tmp/candidate-tampered/migrations /tmp/trusted /tmp/aqa /tmp/browser /tmp/sanitized /tmp/candidate-home /tmp/npm-cache /tmp/runner-mounted /tmp/node-toolchain
+          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.xz
+          curl --fail --location --silent --show-error -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
+          echo "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6  /tmp/$NODE_ARCHIVE" | sha256sum -c -
+          tar -xJf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate/
+          cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-tampered/
+          printf 'CREATE TABLE fixture(id INTEGER);\n' > /tmp/candidate/migrations/0030_fixture.sql
+          cp /tmp/candidate/migrations/0030_fixture.sql /tmp/candidate-tampered/migrations/0030_fixture.sql
+          printf 'CREATE TABLE altered(id INTEGER);\n' > /tmp/candidate-tampered/migrations/0030_fixture.sql
+          expected=$(sha256sum /tmp/candidate/migrations/0030_fixture.sql | cut -d' ' -f1)
+          printf '%s  0030_fixture.sql\n' "$expected" > /tmp/trusted/migrations.sha256
+          cat > /tmp/trusted/verify-migrations.sh <<'VERIFY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          directory="$1"
+          mapfile -t actual < <(find "$directory" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort)
+          [[ "${actual[*]}" == "0030_fixture.sql" ]]
+          (cd "$directory" && sha256sum -c /tmp/trusted/migrations.sha256)
+          VERIFY
+          chmod 555 /tmp/trusted/verify-migrations.sh
+          printf '{"policy":"unchanged"}\n' > /tmp/trusted/policy.json
+          chmod 444 /tmp/trusted/policy.json
+          chmod 555 /tmp/trusted
+          printf 'host-only fixture\n' > /tmp/runner-mounted/receipt.txt
+          chmod 700 /tmp/runner-mounted
+          mkdir -p /tmp/npm-cache
+          chown -R 65534:65534 /tmp/candidate /tmp/candidate-tampered /tmp/candidate-home /tmp/aqa /tmp/browser /tmp/npm-cache
+          chown root:root /tmp/sanitized
+          chmod 700 /tmp/sanitized
+
+      - name: Run lockfile install and candidate assertions unprivileged
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_locks=/tmp/cabms-runner-mounts.tsv
+          : > "$mount_locks"
+          chmod 600 "$mount_locks"
+          lock_runner_path() {
+            path="$1"
+            [ -d "$path" ] || return 0
+            resolved=$(readlink -f -- "$path")
+            case "$resolved" in
+              /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*) ;;
+              *) echo "unexpected runner mount path: $resolved" >&2; return 1 ;;
+            esac
+            if ! grep -Fq "$(printf '\t%s' "$resolved")" "$mount_locks"; then
+              mode=$(stat -c '%a' "$resolved")
+              owner=$(stat -c '%u:%g' "$resolved")
+              printf '%s\t%s\t%s\n' "$mode" "$owner" "$resolved" >> "$mount_locks"
+              chown root:root "$resolved"
+              chmod 700 "$resolved"
+            fi
+          }
+          restore_runner_paths() {
+            pkill -KILL -u 65534 || true
+            while IFS=$'\t' read -r mode owner path; do
+              case "$path" in
+                /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*)
+                  chmod "$mode" "$path"
+                  chown "$owner" "$path"
+                  ;;
+              esac
+            done < "$mount_locks"
+          }
+          trap restore_runner_paths EXIT
+          lock_runner_path "$GITHUB_WORKSPACE"
+          lock_runner_path "${RUNNER_WORKSPACE:-}"
+          lock_runner_path "${RUNNER_TEMP:-}"
+          lock_runner_path "${RUNNER_TOOL_CACHE:-}"
+          for path in /github /github/workspace /github/file_commands /github/home /github/workflow /__w /__e /__t /_work /opt/hostedtoolcache /home/runner; do
+            lock_runner_path "$path"
+          done
+          cd /tmp/candidate
+          run_candidate() {
+            setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+              --reuid=65534 --regid=65534 --clear-groups \
+              env -i HOME=/tmp/candidate-home CI=true PATH=/tmp/node-toolchain/node-v24.15.0-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin npm_config_cache=/tmp/npm-cache "$@"
+          }
+          if bash /tmp/trusted/verify-migrations.sh /tmp/candidate-tampered/migrations; then
+            echo "tampered candidate unexpectedly passed the trusted migration check" >&2
+            exit 10
+          fi
+          test ! -e /tmp/candidate/install-script-ran
+          bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
+          run_candidate npm ci --offline --no-audit --no-fund
+          test "$(cat /tmp/candidate/install-script-ran)" = yes
+          run_candidate node -e 'const fs=require("node:fs");if(process.cwd()!=="/tmp/candidate")process.exit(10);if(process.getuid()!==65534)process.exit(11);const s=fs.readFileSync("/proc/self/status","utf8");if(!/^CapEff:\s+0+$/m.test(s)||!/^CapBnd:\s+0+$/m.test(s))process.exit(12);if(Object.keys(process.env).some(k=>/^(GITHUB_|ACTIONS_|RUNNER_|DOCKER_)/.test(k)||["CI_JOB_TOKEN","NODE_AUTH_TOKEN","NPM_TOKEN"].includes(k)))process.exit(13);fs.writeFileSync("/tmp/aqa/report.json",JSON.stringify({outcome:"PASS",token:"test-secret-value",header:"Cookie: session=secretA; other=secretB",log:"GITHUB_TOKEN=ghp_testtokenvalue0123456789",path:process.cwd()}));'
+          run_candidate python3 - <<'PY'
+          import os, socket, sys
+          protected = lambda key: key.startswith(("GITHUB_", "ACTIONS_", "RUNNER_", "DOCKER_")) or key in {"CI_JOB_TOKEN", "NODE_AUTH_TOKEN", "NPM_TOKEN"}
+          inherited = [key for key in os.environ if protected(key)]
+          readable_processes = []
+          for pid in (name for name in os.listdir("/proc") if name.isdigit() and name != str(os.getpid())):
+              try:
+                  with open(f"/proc/{pid}/environ", "rb") as stream:
+                      keys = [item.split(b"=", 1)[0].decode("utf-8", "replace") for item in stream.read().split(b"\0") if b"=" in item]
+              except OSError:
+                  continue
+              if any(protected(key) for key in keys):
+                  readable_processes.append(pid)
+          sockets = ["/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock", "/run/host-services/docker.proxy.sock"]
+          connected = []
+          for path in sockets:
+              if not os.path.exists(path):
+                  continue
+              probe = socket.socket(socket.AF_UNIX)
+              try:
+                  probe.connect(path)
+                  connected.append(path)
+              except OSError:
+                  pass
+              finally:
+                  probe.close()
+          mounts = ["/github/workspace", "/github/file_commands", "/github/home", "/__w", "/__e", "/__t", "/opt/hostedtoolcache", "/home/runner", "/tmp/runner-mounted"]
+          readable = []
+          writable = []
+          for path in mounts:
+              if not os.path.exists(path):
+                  continue
+              if os.access(path, os.R_OK | os.X_OK):
+                  readable.append(path)
+              if os.access(path, os.W_OK | os.X_OK):
+                  writable.append(path)
+          if inherited or readable_processes or connected or readable or writable:
+              print({"inherited_runner_variables": inherited, "readable_runner_processes": readable_processes, "connected_sockets": connected, "readable_runner_mounts": readable, "writable_runner_mounts": writable}, file=sys.stderr)
+              raise SystemExit(1)
+          PY
+          import struct, zlib
+          def chunk(kind, data):
+              return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+          png = (b'\x89PNG\r\n\x1a\n' +
+                 chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) +
+                 chunk(b'tEXt', b'comment\x00token=test-image-secret-value') +
+                 chunk(b'IDAT', zlib.compress(b'\x00\x00\x00\x00')) + chunk(b'IEND', b''))
+          open('/tmp/browser/failure.png', 'wb').write(png)
+          PY
+          if run_candidate sh -c 'printf compromised >> /tmp/trusted/policy.json'; then
+            echo "candidate unexpectedly modified the trusted policy" >&2
+            exit 12
+          fi
+          test "$(cat /tmp/trusted/policy.json)" = '{"policy":"unchanged"}'
+
+      - name: Sanitize fixture evidence as trusted root
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_locks=/tmp/cabms-runner-mounts.tsv
+          if [ -f "$mount_locks" ]; then
+            while IFS=$'\t' read -r mode owner path; do
+              case "$path" in
+                /__w|/__w/*|/__e|/__e/*|/__t|/__t/*|/github|/github/*|/opt/hostedtoolcache|/opt/hostedtoolcache/*|/home/runner|/home/runner/*)
+                  chmod "$mode" "$path"
+                  chown "$owner" "$path"
+                  ;;
+              esac
+            done < "$mount_locks"
+          fi
+          python3 "$GITHUB_WORKSPACE/src/sanitize-evidence.py" /tmp/aqa /tmp/browser /tmp/sanitized
+          grep -q '\[REDACTED\]' /tmp/sanitized/report.json
+          ! grep -q 'test-secret-value' /tmp/sanitized/report.json
+          ! grep -Eq 'secretA|secretB|ghp_testtokenvalue' /tmp/sanitized/report.json
+          python3 - <<'PY'
+          data = open('/tmp/sanitized/browser/failure.png', 'rb').read()
+          assert data.startswith(b'\x89PNG\r\n\x1a\n')
+          assert b'tEXt' not in data and b'test-image-secret-value' not in data
+          PY
