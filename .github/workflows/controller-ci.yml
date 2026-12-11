@@ -15,14 +15,18 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.50.0-noble@sha256:e46352b075b3c97e226ad9ed27d6999dbc6e7f021ba94b30d833136fcee349f1
       options: >-
         --cap-drop ALL
+        --cap-add DAC_OVERRIDE
+        --cap-add CHOWN
+        --cap-add SETUID
+        --cap-add SETGID
+        --cap-add KILL
+        --cap-add SETPCAP
         --security-opt no-new-privileges
     steps:
       - name: Checkout control source without persisted credentials
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Verify source package hashes and unchanged trusted bundle
-        run: python3 scripts/verify-source-hashes.py
       - name: Verify registered workflows match reviewed source
         shell: bash
         run: |
@@ -33,8 +37,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --check src/index.mjs
-          node --check controller.test.mjs
-          node --test controller.test.mjs
+          mkdir -p /tmp/controller-home /tmp/controller-pycache
+          chown -R 65534:65534 /tmp/controller-home /tmp/controller-pycache
+          run_untrusted() {
+            setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+              --reuid=65534 --regid=65534 --clear-groups \
+              env -i HOME=/tmp/controller-home CI=true \
+                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                PYTHONPYCACHEPREFIX=/tmp/controller-pycache "$@"
+          }
+          run_untrusted python3 scripts/verify-source-hashes.py
+          run_untrusted node --check src/index.mjs
+          run_untrusted node --check controller.test.mjs
+          run_untrusted node --test controller.test.mjs
       - name: Compile trusted sanitization and hash verifier scripts
-        run: PYTHONPYCACHEPREFIX=/tmp/controller-pycache python3 -m py_compile src/sanitize-evidence.py scripts/verify-source-hashes.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+            --reuid=65534 --regid=65534 --clear-groups \
+            env -i HOME=/tmp/controller-home CI=true \
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin \
+              PYTHONPYCACHEPREFIX=/tmp/controller-pycache \
+              python3 -m py_compile src/sanitize-evidence.py scripts/verify-source-hashes.py

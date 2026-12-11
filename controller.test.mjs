@@ -11,6 +11,7 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
   const firstMigrationCheck = workflow.indexOf("cabms_verify_migrations.py");
   const install = workflow.indexOf("run_candidate npm ci");
+  assert.match(workflow, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
   const postInstallMigrationCheck = workflow.lastIndexOf("cabms_verify_migrations.py");
   assert.ok(firstMigrationCheck < install, "migration bytes must be checked before install scripts");
   assert.ok(postInstallMigrationCheck > install, "install scripts must not alter migrations before AQA");
@@ -26,6 +27,14 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(hostedProbe, /readable_processes/);
   assert.match(hostedProbe, /run\/containerd\/containerd\.sock/);
   assert.match(hostedProbe, /writable_runner_mounts/);
+  assert.match(hostedProbe, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
+  const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8");
+  assert.match(controllerCi, /--cap-drop ALL[\s\S]*--cap-add DAC_OVERRIDE/);
+  assert.match(controllerCi, /chown -R 65534:65534 \/tmp\/controller-home \/tmp\/controller-pycache/);
+  assert.match(controllerCi, /setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all[\s\S]*--reuid=65534 --regid=65534 --clear-groups/);
+  assert.match(controllerCi, /run_untrusted node --test controller\.test\.mjs/);
+  assert.match(controllerCi, /env -i HOME=\/tmp\/controller-home CI=true/);
+  assert.match(controllerCi, /name: Compile trusted sanitization and hash verifier scripts\n        shell: bash/);
   for (const suite of [
     "tests/workerd/f06_concurrency.test.ts",
     "tests/workerd/c1_exact_0014.test.ts",

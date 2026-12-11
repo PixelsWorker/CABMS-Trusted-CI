@@ -56,7 +56,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e
       options: >-
-        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
         --security-opt no-new-privileges --read-only
         --tmpfs /tmp:rw,nosuid,nodev,size=4g
     steps:

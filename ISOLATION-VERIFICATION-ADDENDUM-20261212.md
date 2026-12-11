@@ -1,6 +1,6 @@
 # Trusted CI isolation verification addendum — 2026-12-12
 
-**State:** focused local correction verified; GitHub-hosted execution and independent enforcement remain pending.
+**State:** focused local correction verified; the first GitHub-hosted attempts failed before checkout completed; rerun and independent enforcement remain pending.
 
 ## Corrections prepared
 
@@ -18,6 +18,8 @@
 - Controller and workflow guard tests: `node --test controller.test.mjs` — **16 passed, 0 failed, 0 skipped**.
 - `act` parsed the control workflow (3 jobs) and the hosted probe (1 job) — PASS.
 - Disposable Act workflow: PASS. An initially tampered synthetic migration was rejected before the fixture `preinstall` marker appeared; the valid fixture passed the pre-install check, ran locked `npm ci`, and passed the post-install recheck. A separate disposable install script then changed a migration and the post-install check rejected it. Candidate ran as UID 65534 with no effective/bounding capabilities, clean environment, no Docker socket, no access to the root-only runner-path fixture, and no write access to trusted policy. Sanitized text evidence and a screenshot with stripped PNG metadata remained available.
+- The registered controller CI workflow completed under Act after the local correction: source hashes, registered-workflow comparisons, 16 unprivileged controller tests, and Python compilation all passed.
+- A separate local Act run of the GitHub-hosted isolation-probe workflow did not advance beyond the pinned Playwright/Python image pull in approximately 90 seconds; it was stopped cleanly. The disposable Act smoke and controller CI run are complete, but they do not replace the actual GitHub-hosted probe.
 - YAML parsing and `bash -n` passed for all 5 production control-workflow run blocks and all 3 hosted-probe run blocks in a local Linux Playwright container.
 - The local Act smoke used a disposable Docker container and synthetic data. It does **not** establish the visibility of actual GitHub-hosted runner mounts, environment variables, process environments or sockets.
 
@@ -25,7 +27,9 @@
 
 The probe has a `pull_request` trigger and will run on the R5 review PR using only a disposable candidate and read-only `GITHUB_TOKEN` permission; no default-branch merge or App credentials are needed for this one hosted isolation test. After the workflow reaches the default branch, owner may also use `workflow_dispatch` for controlled repeats. It will check the actual runner mounts and process environment, verify socket denial, test the migration-before-install barrier and restore temporary mount permissions. Do not enable or require the Gate 1 App check until this run and a disposable App check-identity check pass.
 
-No GitHub-hosted run has yet been made. The repository default branch is `controller-review/r4`. The R5 pull request itself can run the probe on GitHub-hosted infrastructure; manual dispatch remains unavailable until the probe is accepted onto the default branch. The App has not been installed, so its actual numeric ID, display name and resulting check context have not been observed.
+The first R5 GitHub-hosted attempts were made on the pull request, but they failed during `actions/checkout` before any candidate-isolation assertion ran. Run `48877249115` (hosted probe), `48877248817` (controller pull-request run), and `48877194849` (controller push run) all report `EACCES` writing `/__w/_temp/_runner_file_commands/save_state_*`. The setup containers had dropped `DAC_OVERRIDE`, which GitHub's mounted runner file-command directory requires for root in the container. The sanitizer then also failed because checkout never populated `GITHUB_WORKSPACE`.
+
+The follow-up adds `DAC_OVERRIDE` to the trusted setup containers only, keeps candidate child processes at UID/GID 65534 with all capabilities dropped and `env -i`, and makes the controller CI Python cache writable to its unprivileged test user. This is a proposed correction, not yet a hosted verification result. The repository default branch remains `controller-review/r4`; the R5 pull request can rerun the disposable probe without the App. The App has not been installed, so its actual numeric ID, display name and resulting check context have not been observed.
 
 ## Minimum App permissions for owner review
 
