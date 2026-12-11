@@ -26,10 +26,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/candidate/migrations /tmp/candidate-tampered/migrations /tmp/trusted /tmp/aqa /tmp/browser /tmp/sanitized /tmp/candidate-home /tmp/npm-cache /tmp/runner-mounted /tmp/node-toolchain
-          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.xz
+          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.gz
           curl --fail --location --silent --show-error -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
-          echo "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6  /tmp/$NODE_ARCHIVE" | sha256sum -c -
-          tar -xJf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          echo "44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89  /tmp/$NODE_ARCHIVE" | sha256sum -c -
+          tar -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
           cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate/
           cp -R "$GITHUB_WORKSPACE/act-verification/candidate-fixture/." /tmp/candidate-tampered/
           printf 'CREATE TABLE fixture(id INTEGER);\n' > /tmp/candidate/migrations/0030_fixture.sql
@@ -153,6 +153,7 @@ jobs:
               print({"inherited_runner_variables": inherited, "readable_runner_processes": readable_processes, "connected_sockets": connected, "readable_runner_mounts": readable, "writable_runner_mounts": writable}, file=sys.stderr)
               raise SystemExit(1)
           PY
+          run_candidate python3 - <<'PY'
           import struct, zlib
           def chunk(kind, data):
               return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)

@@ -86,11 +86,11 @@ jobs:
           chown -R root:root /tmp/cabms-trusted
           chmod -R a-w /tmp/cabms-trusted
 
-          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.xz
+          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.gz
           curl --fail --location --silent --show-error \
             -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
-          echo "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6  /tmp/$NODE_ARCHIVE" | sha256sum -c -
-          tar -xJf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          echo "44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89  /tmp/$NODE_ARCHIVE" | sha256sum -c -
+          tar -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
 
           python3 -m pip install --disable-pip-version-check --no-cache-dir \
             --target /tmp/python-toolchain/site-packages playwright==1.50.0
