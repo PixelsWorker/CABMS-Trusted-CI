@@ -1,58 +1,61 @@
-# Trusted CI isolation verification addendum — 2026-12-12
+# Trusted CI Isolation Verification Addendum ? 2026-12-12
 
-**State:** controller CI passes; the hosted probe exposed several runner integration issues and is being corrected with narrowly scoped trusted setup changes; a fresh hosted probe and independent enforcement remain pending.
+## Current state
 
-## Corrections prepared
+**R5 review branch:** `controller-review/r5-isolation`
+**Verified implementation commit:** `410906f5d9f825524dfbc4543c3ffa7a5e36788b`
+**PR:** [#1](https://github.com/PixelsWorker/CABMS-Trusted-CI/pull/1), targeting `controller-review/r4`
+**Controller CI:** PASS (push and pull request)
+**GitHub-hosted synthetic isolation probe:** PASS
+**Independent App enforcement:** BLOCKED pending owner-controlled App setup and protected settings.
 
-- The trusted migration checker from the unchanged, hash-verified v3 archive now runs on the exact fetched candidate before `npm ci`. The candidate cannot run lifecycle scripts until the trusted manifest has accepted all 29 migration bytes and the complete inventory.
-- The same trusted checker runs again after `npm ci` and before AQA or supplemental test code. The disposable install-script fixture verifies a migration mutation made during `preinstall` is rejected at this second boundary.
-- The fetched commit must be clean before verification. Its `.git` directory is made root-owned and read-only during dependency installation. After `npm ci`, the workflow verifies the commit SHA and tracked working-tree diff before rerunning migration verification. The Act fixture proves a tracked-file rewrite from `preinstall` is rejected.
-- Candidate commands now use `env -i` with an explicit non-secret allowlist. The workflow temporarily restricts the runner workspace, file-command, home, temporary, tool-cache and known GitHub runner mount paths while the unprivileged candidate runs. It restores recorded modes and owners before the step exits and has an `always()` cleanup fallback.
-- A candidate preflight fails closed before dependency scripts if protected runner environment variables, readable runner process environments, known Docker sockets, or readable runner mounts are visible.
-- A completed failed Gate 1 check for the same head/base can be retried only by a signed `check_run` `rerequested` event for the expected check name and App ID. Ordinary PR webhook redelivery remains a no-op; duplicate rerequests while an attempt is active do not dispatch twice.
-- `.github/workflows/hosted-isolation-probe.yml` is registered in this review branch as a manual disposable workflow using the production container digest. It checks child and readable process environments, Docker/container sockets, and runner-mount read/write access. It has no App secrets or callback.
+## Hosted probe result
 
-## Local receipts
+[GitHub-hosted probe run 48886106471](https://github.com/PixelsWorker/CABMS-Trusted-CI/actions/runs/48886106471) passed all steps on the implementation commit. It used the pinned production probe image and a disposable fixture, without App secrets or callbacks. It verified the Node 24.15.0 lockfile install, pre-install migration rejection and post-install integrity, candidate UID/GID 65534, zero candidate capabilities, environment/process isolation, known socket denial, runner mount inaccessibility, read-only runner externals, and sanitized text/PNG evidence.
 
-- Controller syntax: `node --check src/index.mjs`, `node --check controller.test.mjs` — PASS.
-- Controller and workflow guard tests: `node --test controller.test.mjs` — **16 passed, 0 failed, 0 skipped**.
-- `act` parsed the control workflow (3 jobs) and the hosted probe (1 job) — PASS.
-- Disposable Act workflow: PASS. An initially tampered synthetic migration was rejected before the fixture `preinstall` marker appeared; the valid fixture passed the pre-install check, ran locked `npm ci`, and passed the post-install recheck. A separate disposable install script then changed a migration and the post-install check rejected it. Candidate ran as UID 65534 with no effective/bounding capabilities, clean environment, no Docker socket, no access to the root-only runner-path fixture, and no write access to trusted policy. Sanitized text evidence and a screenshot with stripped PNG metadata remained available.
-- The registered controller CI workflow completed under Act after the local correction: source hashes, registered-workflow comparisons, 16 unprivileged controller tests, and Python compilation all passed.
-- A separate local Act run of the GitHub-hosted isolation-probe workflow did not advance beyond the pinned Playwright/Python image pull in approximately 90 seconds; it was stopped cleanly. The disposable Act smoke and controller CI run are complete, but they do not replace the actual GitHub-hosted probe.
-- YAML parsing and `bash -n` passed for all 5 production control-workflow run blocks and all 3 hosted-probe run blocks in a local Linux Playwright container.
-- The local Act smoke used a disposable Docker container and synthetic data. It does **not** establish the visibility of actual GitHub-hosted runner mounts, environment variables, process environments or sockets.
+The probe also caught and drove correction of the `/__w` parent-path lock bug. A nested path had matched its parent because the deduplication used substring matching. Gate 1 and the probe now use exact equality for the recorded path field. The final probe passing at `410906f` is the verification for that correction.
 
-## GitHub-hosted verification plan
+Previous hosted failures are recorded in the history below. The final hosted pass supersedes those failures for the corrected synthetic fixture. It does not establish network-egress isolation or a live App check.
 
-The probe has a `pull_request` trigger and will run on the R5 review PR using only a disposable candidate and read-only `GITHUB_TOKEN` permission; no default-branch merge or App credentials are needed for this one hosted isolation test. After the workflow reaches the default branch, owner may also use `workflow_dispatch` for controlled repeats. It will check the actual runner mounts and process environment, verify socket denial, test the migration-before-install barrier and restore temporary mount permissions. Do not enable or require the Gate 1 App check until this run and a disposable App check-identity check pass.
+## Trusted policy and migration inventory
 
-The first R5 GitHub-hosted attempts were made on the pull request. Runs `48877249115` (hosted probe), `48877248817` (controller pull request), and `48877194849` (controller push) all reported `EACCES` writing `/__w/_temp/_runner_file_commands/save_state_*`. The setup containers had dropped `DAC_OVERRIDE`, which GitHub's mounted runner file-command directory requires for root in the container. The sanitizer then also failed because checkout never populated `GITHUB_WORKSPACE`.
+- AQA CLI/CI v0.4.0 SHA-256 remains pinned to `b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce`.
+- Eight mandatory AQA checks and supplemental operational suites are retained.
+- The v3 bundle SHA-256 remains `edeefa0007401688ff489ad77c361334f25fee3c5b7d6abae78118d177d63d6d`.
+- The bundle contains 29 approved migration entries: 0001?0027 and 0030?0031. Reserved 0028 and 0029 are absent.
+- Source hash verification reports 20 package entries and confirms the approved bundle digest.
+- The verifier tests cover modified, missing and unexpected migration entries independently from the candidate application manifest. Disposable Act/Docker smoke rejects tampering before candidate lifecycle scripts and rejects post-install migration mutation.
 
-The follow-up adds `DAC_OVERRIDE` to trusted setup containers only, keeps candidate child processes at UID/GID 65534 with all capabilities dropped and `env -i`, and makes the controller CI Python cache writable to its unprivileged test user. Controller CI passed on GitHub for both events on the preceding commit: PR run `48879938174` and push run `48879930941`; current commit checks are also passing. Hosted probe run `48881238180` passed checkout and Node archive checksum verification but failed because GNU tar tried to restore the archive's `iojs` owners and exact modes without `CAP_FOWNER`. The setup now uses `tar --no-same-owner --no-same-permissions`; local extraction of the downloaded official Node 24.15.0 gzip archive in the pinned Playwright image returned `v24.15.0`. The archive SHA-256 is `44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89`. Reviewing the still-unexecuted probe tail also revealed a missing `python3` here-document command for its PNG fixture; that command is added and guarded by a controller regression assertion. Hosted run `48881759182` then failed while preparing runner mounts: it attempted to modify the read-only `/github` parent and failed restoring the workspace directory metadata. The follow-up limits changes to writable runner mount targets (`/__w`, `/__t`, `/github/home`, `/github/workflow`), verifies `/__e` remains a read-only mount, and adds `CAP_FOWNER` only to trusted root setup so recorded runner directory metadata can be restored. Hosted run `48883075873` then passed mount setup but npm could not execute from `/tmp`. The initial explanation blamed umask and file readability; later local mount inspection identified the actual cause as Docker tmpfs defaulting to `noexec`. The workflow now mounts this disposable candidate scratch space with `exec` while preserving UID/capability/environment isolation. A local Docker check reproduced restrictive `umask 077` extraction and then successfully ran `npm --version` (`11.12.1`) and `node --version` (`v24.15.0`) as UID 65534 with zero capabilities and a clean environment. The candidate still drops all capabilities. The candidate-isolation assertions have not yet passed on GitHub. The repository default branch remains `controller-review/r4`; the R5 pull request can rerun the disposable probe without the App. The App has not been installed, so its actual numeric ID, display name and resulting check context have not been observed.
+## Minimum App permission and owner setup
 
-## Minimum App permissions for owner review
+The proposed GitHub App is `CABMS Trusted CI`, with required check identity `CABMS Trusted CI / Gate 1`.
 
-- `Checks: write` on `CABMS` to create and update the independent check.
-- `Pull requests: read` on `CABMS` to re-read the candidate PR and base.
-- `Contents: write` on `CABMS-Trusted-CI` to dispatch the protected workflow.
-- Subscribe to `pull_request` and `check_run` webhook events.
+- On `PixelsWorker/CABMS`: Checks write and Pull requests read.
+- On `PixelsWorker/CABMS-Trusted-CI`: Contents write for `repository_dispatch`.
+- Webhook events: `pull_request` and `check_run`.
+- Workflow `GITHUB_TOKEN` permissions remain separately limited to trusted-source contents read and same-run artifact actions read. The candidate child process receives neither.
 
-The controller requests a CABMS-scoped token with only Checks write and Pull requests read, and a control-repository-scoped token with only Contents write. GitHub App permissions are granted at the installation level, not independently per selected repository; the App's private key can mint a broader token within those granted permissions. The owner must accept this blast radius or use a separate dispatch App. The workflow's separate `GITHUB_TOKEN` scopes are `contents: read` for trusted-source checkout and `actions: read` for same-run artifact download; candidate child processes receive neither.
+One App installed on both repositories has an app-level union of permissions. The owner must accept that permission blast radius or use separate Apps for the CABMS check writer and trusted-repository dispatch. Rockson retains the private key and installation credentials. Owner must create/install the App, record its numeric App ID, and confirm the emitted check name on a disposable PR. No credentials were written to source, ZIP, logs, or artifacts.
 
-The actual minimum endpoint permissions are documented by GitHub: Checks write for check-run creation and updates, Contents write for `repository_dispatch`, and Pull requests read for PR reads ([Checks API](https://docs.github.com/en/rest/checks/runs), [repository dispatch](https://docs.github.com/en/rest/repos/repos), [installation token scoping](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)).
+## Remaining owner-only and independent-review steps
 
-## Remaining blockers
+1. Review this exact controller PR and approve the hosted isolation evidence.
+2. Create/install the GitHub App under owner control, or decide on separate Apps; keep private-key credentials owner-held.
+3. Confirm the actual App ID and exact check context `CABMS Trusted CI / Gate 1` on a disposable PR.
+4. Review and merge the archive-only bootstrap PR through the approved process so the workflow is present on the trusted default branch.
+5. Deploy the controller only after source review and separate deployment approval; keep secrets in owner-controlled Cloudflare/GitHub secret stores.
+6. Refresh CABMS PR #37 to the `dev` base, then verify AQA deterministic CI and the independent App check on the final candidate.
+7. Configure required-check and administrator enforcement only after the actual check identity has been observed and exact branch protection is approved.
+8. Reply to the three remaining CABMS PR #37 trusted-CI review comments only after independent enforcement and migration transition are verified.
 
-- The GitHub-hosted disposable probe must run and pass. The actual runner mount lock and restoration logic has only been source-reviewed and syntax-checked locally.
-- The control repository now exists, but the probe is not on its default branch. A reviewed bootstrap change must place the manual probe workflow on the default branch before GitHub permits the owner to dispatch it; this pass has not modified the default branch.
-- The owner must create/install the App and verify the numeric App ID, display name `CABMS Trusted CI`, and required check `CABMS Trusted CI / Gate 1` on a disposable PR.
-- Protected default-branch review, independent controller deployment, required-check enforcement and branch protection remain separately authorized owner actions.
-- Network-egress isolation was not established by this focused pass.
+**No default branch, branch protection, production deployment, App installation, or CABMS PR was modified or merged by this implementation pass.**
 
-### Latest hosted correction
+## Earlier hosted failure history
 
-Run 48883719873 failed to execute npm from `/tmp`. Local Docker inspection confirmed Docker mounted `/tmp` as `noexec` by default; the official Node archive files had executable permissions. The trusted candidate containers now explicitly mark only the disposable `/tmp` mount `exec`. The candidate still has UID/GID 65534, zero capabilities and a clean environment; it receives no runner socket or credentials. Extraction retains an isolated `umask 022`. A direct Docker test on the cached Playwright v1.50.0 Noble tag ran offline `npm ci` and Node 24.15.0 under outer umask 077, UID/GID 65534 and zero capabilities. The exact production image digest and fresh hosted probe remain unverified.
-
-
-The latest hosted probe `48885630876` passed checkout, fixture setup, trusted migration rejection/acceptance, and lockfile installation. Candidate execution reached its isolation checks but found `/__w` readable. The mount-lock deduplication was using substring grep: a prior nested `/__w/...` entry falsely matched the parent path. The trusted workflow and hosted probe now use exact equality on the recorded mount-path field; a controller regression asserts exact matching and forbids the substring implementation. A fresh hosted probe is required to verify the parent mount is inaccessible.
+- `48877249115`, `48877248817`, `48877194849`: setup lacked `DAC_OVERRIDE`; checkout could not write runner command files.
+- `48879938110`: no `xz` in pinned image; switched to Node gzip archive and pinned digest.
+- `48881238180`: tar tried restoring archive ownership; added `--no-same-owner --no-same-permissions`.
+- `48881759182`: mount setup targeted read-only `/github` and restoration failed; narrowed to writable mounts and added trusted-setup `CAP_FOWNER`.
+- `48883075873` and `48883719873`: npm could not execute from `/tmp`; Docker tmpfs defaulted to `noexec`. Explicit `exec` is confined to disposable candidate scratch mounts; candidate UID/capability/environment controls remain.
+- `48885630876`: candidate found `/__w` readable due prefix-based lock deduplication; exact path-field matching corrected this.
+- `48886106471`: final hosted synthetic isolation probe passed.
