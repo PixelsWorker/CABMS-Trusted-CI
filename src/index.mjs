@@ -84,7 +84,9 @@ async function github(env, path, { token, method = "GET", body } = {}) {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-    redirect: "error",
+    // Workerd rejects redirect: "error" unless a compatibility flag is enabled.
+    // Manual mode keeps redirects unfollowed; the !response.ok check below fails closed.
+    redirect: "manual",
   });
   const text = await response.text();
   if (!response.ok) {
