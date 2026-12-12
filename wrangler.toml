@@ -1,4 +1,4 @@
-name = "cabms-trusted-ci-controller"
+name = "cabms-trusted-ci"
 main = "src/index.mjs"
 compatibility_date = "2026-12-11"
 
@@ -17,6 +17,8 @@ tag = "v1"
 new_sqlite_classes = ["GateState"]
 
 [vars]
+APP_ID = "6178034"
+APP_INSTALLATION_ID = "191910529"
 CONTROL_REPO = "PixelsWorker/CABMS-Trusted-CI"
 TARGET_REPO = "PixelsWorker/CABMS"
 TARGET_BASE = "dev"
