@@ -2,5 +2,8 @@
   "name": "cabms-trusted-ci-act-fixture",
   "version": "1.0.0",
   "private": true,
-  "description": "Disposable candidate fixture for the trusted CI act smoke test"
+  "description": "Disposable candidate fixture for the trusted CI act smoke test",
+  "scripts": {
+    "preinstall": "node -e \"const fs=require('node:fs');fs.writeFileSync('/tmp/candidate/install-script-ran','yes');if(process.env.MUTATE_MIGRATION==='1')fs.writeFileSync(process.env.FIXTURE_CANDIDATE_DIR+'/migrations/0030_fixture.sql','CREATE TABLE altered(id INTEGER);\\n');if(process.env.MUTATE_SOURCE==='1')fs.writeFileSync(process.env.FIXTURE_CANDIDATE_DIR+'/README.md','tampered\\n')\""
+  }
 }

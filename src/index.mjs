@@ -187,13 +187,7 @@ async function stateRequest(stub, path, body) {
   return response.json();
 }
 
-async function handlePullRequest(request, env) {
-  const bytes = await readBounded(request, MAX_WEBHOOK_BYTES).catch(() => null);
-  if (!bytes) return json({ error: "invalid request" }, 413);
-  const signatureOk = await verifyWebhook(request, env.WEBHOOK_SECRET, bytes).catch(() => false);
-  if (!signatureOk) return json({ error: "invalid signature" }, 401);
-  let event;
-  try { event = JSON.parse(new TextDecoder().decode(bytes)); } catch { return json({ error: "invalid JSON" }, 400); }
+async function processPullRequestEvent(event, env, { retryCompletedFailure = false } = {}) {
   if (event?.repository?.full_name !== TARGET_REPO || event?.action && !ALLOWED_ACTIONS.has(event.action)) {
     return json({ accepted: false, reason: "event outside trusted scope" }, 202);
   }
@@ -216,7 +210,7 @@ async function handlePullRequest(request, env) {
   const attemptId = crypto.randomUUID();
   const state = stateFor(env, number, headSha);
   const reservation = await stateRequest(state, "/reserve", {
-    repository: TARGET_REPO, number, headSha, baseSha: current.base.sha, attemptId,
+    repository: TARGET_REPO, number, headSha, baseSha: current.base.sha, attemptId, retryCompletedFailure,
   });
   if (!reservation.created) {
     if (reservation.phase === "dispatch_uncertain") {
@@ -275,6 +269,44 @@ async function handlePullRequest(request, env) {
     }
     return json({ error: "trusted gate dispatch failed", attempt_id: attemptId, phase: snapshot?.phase ?? "unknown" }, 502);
   }
+}
+
+async function handlePullRequest(request, env) {
+  const bytes = await readBounded(request, MAX_WEBHOOK_BYTES).catch(() => null);
+  if (!bytes) return json({ error: "invalid request" }, 413);
+  const signatureOk = await verifyWebhook(request, env.WEBHOOK_SECRET, bytes).catch(() => false);
+  if (!signatureOk) return json({ error: "invalid signature" }, 401);
+  let event;
+  try { event = JSON.parse(new TextDecoder().decode(bytes)); } catch { return json({ error: "invalid JSON" }, 400); }
+  return processPullRequestEvent(event, env);
+}
+
+async function handleCheckRunRerequest(request, env) {
+  const bytes = await readBounded(request, MAX_WEBHOOK_BYTES).catch(() => null);
+  if (!bytes) return json({ error: "invalid request" }, 413);
+  const signatureOk = await verifyWebhook(request, env.WEBHOOK_SECRET, bytes).catch(() => false);
+  if (!signatureOk) return json({ error: "invalid signature" }, 401);
+  let event;
+  try { event = JSON.parse(new TextDecoder().decode(bytes)); } catch { return json({ error: "invalid JSON" }, 400); }
+  if (event?.repository?.full_name !== TARGET_REPO || event?.action !== "rerequested") {
+    return json({ accepted: false, reason: "event outside retry scope" }, 202);
+  }
+  if (String(event?.installation?.id) !== String(env.APP_INSTALLATION_ID)) {
+    return json({ error: "unexpected GitHub App installation" }, 400);
+  }
+  const check = event?.check_run;
+  const match = /^cabms-gate1:([1-9][0-9]*):([0-9a-f]{40})$/.exec(check?.external_id ?? "");
+  if (check?.name !== CHECK_NAME || String(check?.app?.id) !== String(env.APP_ID) ||
+      check?.status !== "completed" || check?.conclusion !== "failure" ||
+      !match || Number(match[1]) < 1 || check?.head_sha !== match[2]) {
+    return json({ error: "check is not an eligible failed Gate 1 run" }, 400);
+  }
+  return processPullRequestEvent({
+    action: "reopened",
+    installation: event.installation,
+    repository: event.repository,
+    pull_request: { number: Number(match[1]), head: { sha: match[2] } },
+  }, env, { retryCompletedFailure: true });
 }
 
 async function handleDispatchReconciliation(request, env) {
@@ -337,8 +369,10 @@ async function handleCompletion(request, env) {
 export async function route(request, env) {
   const url = new URL(request.url);
   if (request.method === "POST" && url.pathname === "/github/webhook") {
-    if (request.headers.get("x-github-event") !== "pull_request") return json({ accepted: false }, 202);
-    return handlePullRequest(request, env);
+    const eventName = request.headers.get("x-github-event");
+    if (eventName === "pull_request") return handlePullRequest(request, env);
+    if (eventName === "check_run") return handleCheckRunRerequest(request, env);
+    return json({ accepted: false }, 202);
   }
   if (request.method === "POST" && url.pathname === "/v1/complete") return handleCompletion(request, env);
   if (request.method === "POST" && url.pathname === "/v1/reconcile-dispatch") return handleDispatchReconciliation(request, env);
@@ -357,6 +391,7 @@ export class GateState {
         const sameHead = existing?.headSha === body.headSha;
         const sameBase = sameHead && existing?.baseSha === body.baseSha;
         const retryable = existing && (existing.phase === "dispatch_failed" ||
+          (body.retryCompletedFailure === true && sameBase && existing.phase === "completed" && existing.conclusion === "failure") ||
           (sameBase && ["reserved", "pending"].includes(existing.phase) && Date.now() - existing.createdAt > 5 * 60 * 1000));
         if (sameBase && !retryable) return { created: false, phase: existing.phase };
         const value = {

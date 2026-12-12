@@ -1,7 +1,73 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { GateState, route } from "./src/index.mjs";
 import { createHmac, generateKeyPairSync } from "node:crypto";
+
+test("trusted workflow verifies migration bytes before candidate install scripts and isolates runner inputs", () => {
+  const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
+  const firstMigrationCheck = workflow.indexOf("cabms_verify_migrations.py");
+  const install = workflow.indexOf("run_candidate npm ci");
+  assert.match(workflow, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
+  assert.match(workflow, /--cap-add FOWNER/);
+  assert.match(workflow, /--tmpfs \/tmp:rw,exec,nosuid,nodev,size=4g/);
+  const postInstallMigrationCheck = workflow.lastIndexOf("cabms_verify_migrations.py");
+  assert.ok(firstMigrationCheck < install, "migration bytes must be checked before install scripts");
+  assert.ok(postInstallMigrationCheck > install, "install scripts must not alter migrations before AQA");
+  assert.match(workflow, /NODE_ARCHIVE=node-v24\.15\.0-linux-x64\.tar\.gz/);
+  assert.match(workflow, /44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89/);
+  assert.match(workflow, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
+  assert.match(workflow, /chmod -R a\+rX \/tmp\/node-toolchain/);
+  assert.ok(workflow.indexOf("chmod -R a-w /tmp/candidate/.git") < install, "candidate install scripts must not mutate the immutable Git checkout");
+  assert.ok(workflow.indexOf('git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
+  assert.match(workflow, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
+  assert.match(workflow, /chown root:65534 \/tmp\/candidate[\s\S]*chmod 3770 \/tmp\/candidate/);
+  assert.doesNotMatch(workflow, /safe\.directory=\*/);
+  assert.match(workflow, /env -i HOME=\/tmp\/candidate-home CI=true/);
+  assert.match(workflow, /lock_runner_path "\$GITHUB_WORKSPACE"/);
+  assert.match(workflow, /awk -F '\\t' -v path="\$resolved" '\$3 == path \{ found=1 \} END \{ exit found \? 0 : 1 \}'/);
+  assert.doesNotMatch(workflow, /grep -Fq .*mount_locks/);
+  assert.match(workflow, /\/var\/run\/docker\.sock/);
+  assert.match(workflow, /sha256sum -c -/);
+  const hostedProbe = readFileSync(fileURLToPath(new URL("./act-verification/hosted-isolation-probe.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  const registeredProbe = readFileSync(fileURLToPath(new URL("./.github/workflows/hosted-isolation-probe.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(registeredProbe, hostedProbe, "registered disposable probe must match its reviewed source");
+  assert.match(hostedProbe, /readable_processes/);
+  assert.match(hostedProbe, /run\/containerd\/containerd\.sock/);
+  assert.match(hostedProbe, /writable_runner_mounts/);
+  assert.match(hostedProbe, /awk -F '\\t' -v path="\$resolved" '\$3 == path \{ found=1 \} END \{ exit found \? 0 : 1 \}'/);
+  assert.doesNotMatch(hostedProbe, /grep -Fq .*mount_locks/);
+  assert.match(hostedProbe, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
+  assert.match(hostedProbe, /--cap-add FOWNER/);
+  assert.match(hostedProbe, /--tmpfs \/tmp:rw,exec,nosuid,nodev,size=512m/);
+  assert.match(hostedProbe, /findmnt -n -o OPTIONS --target \/__e/);
+  assert.doesNotMatch(hostedProbe, /for path in \/github \/github\/workspace/);
+  assert.match(hostedProbe, /NODE_ARCHIVE=node-v24\.15\.0-linux-x64\.tar\.gz/);
+  assert.match(hostedProbe, /44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89/);
+  assert.match(hostedProbe, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
+  assert.match(hostedProbe, /chmod -R a\+rX \/tmp\/node-toolchain/);
+  assert.match(hostedProbe, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
+  assert.match(hostedProbe, /chmod -R a-w \/tmp\/candidate\/\.git/);
+  assert.match(hostedProbe, /chown root:65534 \/tmp\/candidate[\s\S]*chmod 3770 \/tmp\/candidate/);
+  assert.match(hostedProbe, /os\.rename\(os\.path\.join\(repo, "\.git"\), os\.path\.join\(repo, "\.git-candidate-moved"\)\)/);
+  assert.match(hostedProbe, /run_candidate python3 - <<'PY'[\s\S]*import struct, zlib[\s\S]*\/tmp\/browser\/failure\.png/);
+  const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  assert.match(controllerCi, /--cap-drop ALL[\s\S]*--cap-add DAC_OVERRIDE/);
+  assert.match(controllerCi, /chown -R 65534:65534 \/tmp\/controller-home \/tmp\/controller-pycache/);
+  assert.match(controllerCi, /setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all[\s\S]*--reuid=65534 --regid=65534 --clear-groups/);
+  assert.match(controllerCi, /run_untrusted node --test controller\.test\.mjs/);
+  assert.match(controllerCi, /env -i HOME=\/tmp\/controller-home CI=true/);
+  assert.match(controllerCi, /name: Compile trusted sanitization and hash verifier scripts\n        shell: bash/);
+  for (const suite of [
+    "tests/workerd/f06_concurrency.test.ts",
+    "tests/workerd/c1_exact_0014.test.ts",
+    "tests/workerd/windows_local_enrollment.test.ts",
+    "tests/workerd/wave1_2_client_journey.test.ts",
+  ]) assert.ok(workflow.includes(suite), `missing supplemental suite ${suite}`);
+});
 
 test("webhook rejects an invalid signature before any GitHub call", async () => {
   const body = JSON.stringify({ action: "synchronize", repository: { full_name: "PixelsWorker/CABMS" } });
@@ -142,6 +208,7 @@ function controllerHarness({ currentPullRequest, dispatchFailures = 0, ambiguous
       const id = Number(url.pathname.split("/").at(-1));
       const existing = checkRuns.find((run) => run.id === id);
       if (existing && patchedCheck.status) existing.status = patchedCheck.status;
+      if (existing && patchedCheck.conclusion) existing.conclusion = patchedCheck.conclusion;
       return Response.json({ id, status: patchedCheck.status });
     }
     throw new Error(`Unexpected mock GitHub request: ${method} ${url.pathname}`);
@@ -177,8 +244,31 @@ function controllerHarness({ currentPullRequest, dispatchFailures = 0, ambiguous
       body: eventBody,
     });
   };
+  const signedCheckRunRerequest = (overrides = {}) => {
+    const check = checkRuns.at(-1);
+    const body = JSON.stringify({
+      action: "rerequested",
+      installation: { id: 111 },
+      repository: { full_name: "PixelsWorker/CABMS" },
+      check_run: {
+        name: check.name,
+        external_id: check.external_id,
+        head_sha: "d".repeat(40),
+        status: "completed",
+        conclusion: "failure",
+        app: { id: 12345 },
+        ...overrides,
+      },
+    });
+    const signature = createHmac("sha256", env.WEBHOOK_SECRET).update(body).digest("hex");
+    return new Request("https://controller.invalid/github/webhook", {
+      method: "POST",
+      headers: { "x-github-event": "check_run", "x-hub-signature-256": `sha256=${signature}` },
+      body,
+    });
+  };
   return {
-    env, calls, signedRequest, originalFetch, currentPullRequest,
+    env, calls, signedRequest, signedCheckRunRerequest, originalFetch, currentPullRequest,
     get createdCheckRuns() { return createdCheckRuns; },
     get patchedCheck() { return patchedCheck; },
     get checkRuns() { return checkRuns; },
@@ -273,6 +363,66 @@ test("controller completes a current PR check from the protected workflow result
   } finally {
     globalThis.fetch = harness.originalFetch;
   }
+});
+
+test("a completed failed Gate 1 can be safely re-requested for the same head and base", async () => {
+  const pullRequest = {
+    number: 104,
+    state: "open",
+    head: { sha: "d".repeat(40) },
+    base: { ref: "dev", sha: "e".repeat(40) },
+  };
+  const harness = controllerHarness({ currentPullRequest: pullRequest });
+  try {
+    assert.equal((await route(harness.signedRequest(), harness.env)).status, 202);
+    const firstDispatch = harness.calls.find((call) => call.path.endsWith("/dispatches")).body.client_payload;
+    const failedCompletion = new Request("https://controller.invalid/v1/complete", {
+      method: "POST",
+      headers: { authorization: "Bearer completion-test-secret", "content-type": "application/json" },
+      body: JSON.stringify({
+        pr_number: 104,
+        head_sha: "d".repeat(40),
+        attempt_id: firstDispatch.attempt_id,
+        conclusion: "failure",
+      }),
+    });
+    assert.equal((await route(failedCompletion, harness.env)).status, 204);
+
+    // A duplicate pull_request delivery does not silently restart a completed check.
+    const duplicate = await route(harness.signedRequest(), harness.env);
+    assert.deepEqual(await duplicate.json(), { accepted: true, duplicate: true });
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 1);
+
+    // Only GitHub's signed rerequest for this App-owned failed Gate 1 creates a new attempt.
+    assert.equal((await route(harness.signedCheckRunRerequest(), harness.env)).status, 202);
+    const dispatches = harness.calls.filter((call) => call.path.endsWith("/dispatches"));
+    assert.equal(dispatches.length, 2);
+    assert.notEqual(dispatches[1].body.client_payload.attempt_id, firstDispatch.attempt_id);
+    assert.equal(dispatches[1].body.client_payload.head_sha, "d".repeat(40));
+    assert.equal(dispatches[1].body.client_payload.base_sha, "e".repeat(40));
+
+    // A duplicate rerequest while the new attempt is active remains idempotent.
+    const secondCheckRerequest = await route(harness.signedCheckRunRerequest(), harness.env);
+    assert.deepEqual(await secondCheckRerequest.json(), { accepted: true, duplicate: true });
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 2);
+  } finally { globalThis.fetch = harness.originalFetch; }
+});
+
+test("completed-check retries reject a different GitHub App identity", async () => {
+  const harness = controllerHarness({
+    currentPullRequest: { number: 104, state: "open", head: { sha: "d".repeat(40) }, base: { ref: "dev", sha: "e".repeat(40) } },
+  });
+  try {
+    assert.equal((await route(harness.signedRequest(), harness.env)).status, 202);
+    const dispatch = harness.calls.find((call) => call.path.endsWith("/dispatches")).body.client_payload;
+    assert.equal((await route(new Request("https://controller.invalid/v1/complete", {
+      method: "POST",
+      headers: { authorization: "Bearer completion-test-secret", "content-type": "application/json" },
+      body: JSON.stringify({ pr_number: 104, head_sha: "d".repeat(40), attempt_id: dispatch.attempt_id, conclusion: "failure" }),
+    }), harness.env)).status, 204);
+    assert.equal((await route(harness.signedCheckRunRerequest({ app: { id: 99999 } }), harness.env)).status, 400);
+    assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 1);
+  } finally { globalThis.fetch = harness.originalFetch; }
 });
 
 test("definite dispatch rejection is retryable without weakening check ownership", async () => {

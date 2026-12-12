@@ -1,25 +1,41 @@
-# Disposable `act` workflow verification
+# Disposable Act and Docker Verification
 
-**Scope:** focused controller workflow smoke only. No App secrets, production resources, CABMS application suite, or live GitHub endpoint were used.
+**Current R5 source:** `410906f5d9f825524dfbc4543c3ffa7a5e36788b` (the next commit is limited to verification-record updates and the source hash manifest).
 
-## Tool and fixture
+## Local tools and fixtures
 
-- `nektos/act` version: `0.2.99`.
-- Downloaded release asset: `act_Windows_x86_64.zip`.
-- SHA-256: `f65de87205f8a45bf73d8fc63819cab65f60195f1e815a4c472e944af723d6a6`; matched the digest in the GitHub release API metadata.
-- Docker Engine: `29.7.2`.
-- Smoke container: local `mcr.microsoft.com/playwright:v1.50.0-noble` tag, registry digest `sha256:e46352b075b3c97e226ad9ed27d6999dbc6e7f021ba94b30d833136fcee349f1`.
-- Candidate fixture is synthetic with a minimal `package.json` and committed `package-lock.json`; `npm ci` ran offline.
-- The smoke verifies `/tmp/candidate` as working directory, UID/GID 65534, zero effective/bounding Linux capabilities, no `GITHUB_TOKEN` or Actions runtime token in candidate environment, no Docker socket mounted, inability to modify a root-owned trusted policy fixture, text-secret redaction, and PNG screenshot retention with ancillary metadata removed.
+- `nektos/act`: 0.2.99.
+- Docker Engine: 29.7.2, Linux AMD64.
+- Local workflow image: `mcr.microsoft.com/playwright:v1.50.0-noble`, digest `sha256:e46352b075b3c97e226ad9ed27d6999dbc6e7f021ba94b30d833136fcee349f1`.
+- Production probe image: `mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e`.
+- Node 24.15.0 archive SHA-256: `44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89`.
+- Approved AQA v3 bundle SHA-256: `edeefa0007401688ff489ad77c361334f25fee3c5b7d6abae78118d177d63d6d`.
 
-## Results
+The synthetic candidate uses a lockfile and an offline `preinstall` marker. No App secrets, real CABMS candidate, production database, or live GitHub API is used in local Act/Docker runs.
 
-1. `act -W control-workflow.yml --list` parsed the actual control workflow and listed `trusted-inputs`, `isolated-candidate`, and `trusted-report`.
-2. `act` ran the disposable `control-workflow-smoke.yml` fixture with all three fixture steps passing. It completed lockfile install, identity/capability checks, trusted-policy write denial, and text/PNG sanitization. The smoke used `--bind` and a temporary local Git repository because Act requires a Git workspace for mounted fixture files.
-3. A separate direct Docker smoke used the production container flags, including `--read-only`, bounded `/tmp`, capability drop, and no-new-privileges. Lockfile installation, unprivileged candidate assertions, trusted-file write denial, and evidence sanitizer all passed.
+## Verification results
 
-The Act execution used `-W .github/workflows/control-workflow-smoke.yml workflow_dispatch -P ubuntu-24.04=mcr.microsoft.com/playwright:v1.50.0-noble --container-architecture linux/amd64 --bind --container-daemon-socket - --container-options-policy allow` from the temporary fixture repository. The fixture was local and isolated; only the already-cached container image was used. Act's host Docker daemon remained available to the Act process, but its socket was explicitly not mounted into the job container.
+| Check | Result | Evidence |
+|---|---|---|
+| Controller syntax and unit suite | **PASS** ? 16 passed, 0 failed, 0 skipped | `node --check src/index.mjs`; `node --check controller.test.mjs`; `node --test controller.test.mjs` |
+| Source hashes and bundle pin | **PASS** ? 20 manifest entries; v3 archive digest unchanged | `python scripts/verify-source-hashes.py` |
+| Registered workflows | **PASS** ? Act parsed controller CI, Gate 1, and hosted probe | `act --list --workflows .github/workflows` |
+| Controller CI under Act | **PASS** ? 16 tests under UID 65534; verifier scripts compiled; registered sources matched | Act run on the current workflow/test logic; local simulation, not hosted CI |
+| Disposable control workflow smoke under Act | **PASS** ? migration tamper rejected before install; trusted source/policy protected; locked install and evidence sanitization exercised | Previously recorded in this PR; fixture workflow unchanged by the latest path-lock correction |
+| Candidate toolchain Docker regression | **PASS** ? offline `npm ci` and Node 24.15.0 ran as UID/GID 65534 with zero capabilities and clean environment on `exec` tmpfs | Direct local Docker test; cached Playwright tag digest above, not the production image digest |
+| Actual GitHub-hosted disposable isolation probe | **PASS** on `410906f5d9f825524dfbc4543c3ffa7a5e36788b` | [Run 48886106471](https://github.com/PixelsWorker/CABMS-Trusted-CI/actions/runs/48886106471) |
+| GitHub-hosted controller PR CI | **PASS** on `410906f5d9f825524dfbc4543c3ffa7a5e36788b` | [Run 48886106485](https://github.com/PixelsWorker/CABMS-Trusted-CI/actions/runs/48886106485) |
+| GitHub-hosted controller push CI | **PASS** on `410906f5d9f825524dfbc4543c3ffa7a5e36788b` | [Run 48886099904](https://github.com/PixelsWorker/CABMS-Trusted-CI/actions/runs/48886099904) |
+| Local Act run of the hosted probe | **NOT RUN** to completion | Act stalled pulling the pinned production image; the real hosted probe subsequently passed |
 
-Act itself fails before a job step when its fixture container has a read-only root because Act writes event data under `/var/run/act`. The disposable Act workflow omits only `--read-only`; the separate Docker smoke exercises that production option. `control-workflow.yml` retains `--read-only`.
+The hosted synthetic probe verified candidate UID/GID 65534, zero effective/bounding capabilities, an explicit clean environment, no readable protected runner process variables, no connection to known Docker/container sockets, no access to `/github/home`, `/github/workflow`, `/__w`, `/__t` or a root-only fixture mount, and `/__e` mounted read-only. It verified that migration tampering is rejected before `npm ci`, valid migrations pass, sanitized text evidence is redacted, and PNG ancillary metadata is removed. No candidate receives App credentials or a GitHub token.
 
-The local smoke image tag is not a substitute for verifying the production runner manifest. The actual workflow remains pinned to the previously reviewed digest in `RUNNER-IMAGE-PROVENANCE.md`. No production GitHub-hosted workflow execution is claimed.
+## Diagnosed and corrected hosted failures
+
+Earlier hosted attempts exposed real runner integration problems: missing `DAC_OVERRIDE` for checkout command files; missing `xz`; archive owner restoration; attempts to modify the read-only `/github` parent; execution from an implicitly `noexec` tmpfs; and substring matching that treated `/__w/<workspace>` as a match for `/__w`. Each was corrected in trusted setup, with candidate execution still unprivileged. The latest hosted probe passed these checks. `ACT-VERIFICATION.md` and `ISOLATION-VERIFICATION-ADDENDUM-20261212.md` retain the concise run history.
+
+## Limits
+
+- **NOT RUN:** network-egress restriction/allowlisting. The candidate has no trusted credentials, but can reach network endpoints permitted by the hosted container.
+- **NOT RUN:** GitHub App installation, live App callback/check creation, actual numeric App ID/check context verification, Cloudflare deployment, or branch-protection enforcement.
+- The hosted probe uses a synthetic candidate and proves the runner boundary assertions in that workflow. It does not by itself authorize promotion of the Gate 1 policy or establish a required protected check.

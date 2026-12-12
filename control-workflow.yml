@@ -56,9 +56,9 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright/python:v1.50.0-noble@sha256:eca62849301a02179d9bbfdf341a7f0814a0ce8aea8404e48178421617e8804e
       options: >-
-        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
+        --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add CHOWN --cap-add KILL --cap-add SETUID --cap-add SETGID --cap-add SETPCAP
         --security-opt no-new-privileges --read-only
-        --tmpfs /tmp:rw,nosuid,nodev,size=4g
+        --tmpfs /tmp:rw,exec,nosuid,nodev,size=4g
     steps:
       - name: Download verified inputs from this workflow run
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
@@ -86,11 +86,12 @@ jobs:
           chown -R root:root /tmp/cabms-trusted
           chmod -R a-w /tmp/cabms-trusted
 
-          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.xz
+          NODE_ARCHIVE=node-v24.15.0-linux-x64.tar.gz
           curl --fail --location --silent --show-error \
             -o "/tmp/$NODE_ARCHIVE" "https://nodejs.org/download/release/v24.15.0/$NODE_ARCHIVE"
-          echo "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6  /tmp/$NODE_ARCHIVE" | sha256sum -c -
-          tar -xJf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain
+          echo "44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89  /tmp/$NODE_ARCHIVE" | sha256sum -c -
+          (umask 022; tar --no-same-owner --no-same-permissions -xzf "/tmp/$NODE_ARCHIVE" -C /tmp/node-toolchain)
+          chmod -R a+rX /tmp/node-toolchain
 
           python3 -m pip install --disable-pip-version-check --no-cache-dir \
             --target /tmp/python-toolchain/site-packages playwright==1.50.0
@@ -105,14 +106,21 @@ jobs:
           test "$(git -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
           git -C /tmp/candidate cat-file -e "$BASE_SHA^{commit}"
           git -C /tmp/candidate merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null
+          test -z "$(git -C /tmp/candidate status --porcelain=v1 --untracked-files=all)"
+          cd /tmp/candidate
+          python3 /tmp/cabms-trusted/inputs/trusted-check-inputs/qa/cabms_verify_migrations.py
           chown -R 65534:65534 /tmp/candidate
+          chown -R root:root /tmp/candidate/.git
+          chmod -R a-w /tmp/candidate/.git
+          chown root:65534 /tmp/candidate
+          chmod 3770 /tmp/candidate
           mkdir -p /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
           chown -R 65534:65534 /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
           mkdir -p /tmp/cabms-sanitized
           chown root:root /tmp/cabms-sanitized
           chmod 700 /tmp/cabms-sanitized
           chmod -R a-w /tmp/cabms-trusted /tmp/node-toolchain /tmp/python-toolchain
-          rm -rf trusted-gate-inputs
+          rm -rf "$GITHUB_WORKSPACE/trusted-gate-inputs"
 
       - name: Run trusted eight-check policy as an unprivileged user
         shell: bash
@@ -121,22 +129,104 @@ jobs:
           BASE_SHA: ${{ github.event.client_payload.base_sha }}
         run: |
           set -euo pipefail
+          mount_locks=/tmp/cabms-runner-mounts.tsv
+          : > "$mount_locks"
+          chmod 600 "$mount_locks"
+          lock_runner_path() {
+            path="$1"
+            [ -d "$path" ] || return 0
+            resolved=$(readlink -f -- "$path")
+            case "$resolved" in
+              /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow) ;;
+              *) echo "unexpected runner mount path: $resolved" >&2; return 1 ;;
+            esac
+            if ! awk -F '\t' -v path="$resolved" '$3 == path { found=1 } END { exit found ? 0 : 1 }' "$mount_locks"; then
+              mode=$(stat -c '%a' "$resolved")
+              owner=$(stat -c '%u:%g' "$resolved")
+              printf '%s\t%s\t%s\n' "$mode" "$owner" "$resolved" >> "$mount_locks"
+              chown root:root "$resolved"
+              chmod 700 "$resolved"
+            fi
+          }
+          restore_runner_paths() {
+            pkill -KILL -u 65534 || true
+            while IFS=$'\t' read -r mode owner path; do
+              case "$path" in
+                /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow)
+                  chmod "$mode" "$path"
+                  chown "$owner" "$path"
+                  ;;
+              esac
+            done < "$mount_locks"
+          }
+          trap restore_runner_paths EXIT
+          lock_runner_path "$GITHUB_WORKSPACE"
+          lock_runner_path "${RUNNER_WORKSPACE:-}"
+          lock_runner_path "${RUNNER_TEMP:-}"
+          lock_runner_path "${RUNNER_TOOL_CACHE:-}"
+          for path in /github/home /github/workflow /__w /__t; do
+            lock_runner_path "$path"
+          done
+          external_mount_options=$(findmnt -n -o OPTIONS --target /__e)
+          case ",$external_mount_options," in *,ro,*) ;; *) echo "runner externals mount must remain read-only" >&2; exit 15 ;; esac
           cd /tmp/candidate
           CHROME_PATH=$(PYTHONPATH=/tmp/python-toolchain/site-packages python3 -c \
             'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           run_candidate() {
             setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
               --reuid=65534 --regid=65534 --clear-groups \
-              env HOME=/tmp/candidate-home \
+              env -i HOME=/tmp/candidate-home CI=true \
                 PATH=/tmp/node-toolchain/node-v24.15.0-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
                 PYTHONPATH=/tmp/python-toolchain/site-packages npm_config_cache=/tmp/npm-cache \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/tmp/candidate \
                 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright CABMS_CHROME_PATH="$CHROME_PATH" \
                 CABMS_QA_TRUSTED_ROOT=/tmp/cabms-trusted/inputs/trusted-check-inputs \
                 CABMS_COMPLIANCE_BROWSER_OUTPUT=/tmp/cabms-browser-receipts CABMS_RUN_COMPLIANCE_BROWSER=1 \
                 CABMS_DISPOSABLE_D1_TEST=1 WRANGLER_SEND_METRICS=false "$@"
           }
 
+          run_candidate python3 - <<'PY'
+          import os, socket, sys
+          inherited = [key for key in os.environ if key.startswith(("GITHUB_", "ACTIONS_", "RUNNER_", "DOCKER_")) or key in {"CI_JOB_TOKEN", "NODE_AUTH_TOKEN", "NPM_TOKEN"}]
+          readable_runner_envs = []
+          for pid in (name for name in os.listdir("/proc") if name.isdigit() and name != str(os.getpid())):
+              try:
+                  with open(f"/proc/{pid}/environ", "rb") as stream:
+                      keys = [item.split(b"=", 1)[0] for item in stream.read().split(b"\0") if b"=" in item]
+              except OSError:
+                  continue
+              if any(key.startswith((b"GITHUB_", b"ACTIONS_", b"RUNNER_", b"DOCKER_")) or key in {b"CI_JOB_TOKEN", b"NODE_AUTH_TOKEN", b"NPM_TOKEN"} for key in keys):
+                  readable_runner_envs.append(pid)
+          sockets = ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock", "/run/host-services/docker.proxy.sock")
+          connected = []
+          for path in sockets:
+              if not os.path.exists(path):
+                  continue
+              probe = socket.socket(socket.AF_UNIX)
+              try:
+                  probe.connect(path)
+                  connected.append(path)
+              except OSError:
+                  pass
+              finally:
+                  probe.close()
+          runner_mounts = ("/github/home", "/github/workflow", "/__w", "/__t")
+          readable = [path for path in runner_mounts if os.path.exists(path) and os.access(path, os.R_OK | os.X_OK)]
+          try:
+              with open("/proc/1/environ", "rb") as stream:
+                  process_one_environment_readable = bool(stream.read(1))
+          except OSError:
+              process_one_environment_readable = False
+          if inherited or readable_runner_envs or connected or readable or process_one_environment_readable:
+              print({"inherited_runner_variables": inherited, "readable_runner_processes": readable_runner_envs, "connected_sockets": connected, "readable_runner_mounts": readable, "pid1_environment_readable": process_one_environment_readable}, file=sys.stderr)
+              raise SystemExit(1)
+          PY
+
           run_candidate npm ci --no-audit --no-fund
+          pkill -KILL -u 65534 || true
+          test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
+          git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code "$HEAD_SHA" --
+          python3 /tmp/cabms-trusted/inputs/trusted-check-inputs/qa/cabms_verify_migrations.py
           policy_status=0
           if run_candidate python3 /tmp/cabms-trusted/inputs/aqa-runner/universal-adversarial-qa/qa/aqa.py ci \
             --base "$BASE_SHA" --policy /tmp/cabms-trusted/inputs/policy.linux-ci.json \
@@ -156,6 +246,17 @@ jobs:
         run: |
           set -euo pipefail
           pkill -KILL -u 65534 || true
+          mount_locks=/tmp/cabms-runner-mounts.tsv
+          if [ -f "$mount_locks" ]; then
+            while IFS=$'\t' read -r mode owner path; do
+              case "$path" in
+                /__w|/__w/*|/__t|/__t/*|/github/home|/github/workflow)
+                  chmod "$mode" "$path"
+                  chown "$owner" "$path"
+                  ;;
+              esac
+            done < "$mount_locks"
+          fi
           python3 /tmp/cabms-trusted/inputs/controller/sanitize-evidence.py \
             /tmp/aqa-report /tmp/cabms-browser-receipts /tmp/cabms-sanitized
 
