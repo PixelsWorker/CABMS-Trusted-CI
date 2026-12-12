@@ -8,9 +8,9 @@ The hosted disposable isolation probe and local Act fixture now exercise `rev-pa
 
 ## Verification
 
-- GitHub-hosted controller CI and hosted isolation probe at the pre-correction PR head: **PASS**. These existing results establish the controller and runner boundary baseline.
+- GitHub-hosted controller CI on correction head `7e71c8ba120aef243590147aae5cb9ee0da8eec2`: **PASS**, workflow run `48925441833`.
+- GitHub-hosted hosted isolation probe on correction head `7e71c8ba120aef243590147aae5cb9ee0da8eec2`: **PASS**, workflow run `48925441782`. The new split-ownership `rev-parse` and `diff` assertions passed for UID 65534 and root.
 - Focused local Act rerun after this correction: **BLOCKED** because this workstation has no Docker connection; `act` opened its default-image prompt and exited before starting the job.
-- Focused Git ownership assertions: **PENDING** on the next GitHub-hosted hosted-isolation-probe run for this correction.
 - Independent Gate 1 application execution: **BLOCKED** until owner-controlled App installation, controller deployment, check identity confirmation, and branch protection are completed.
 
 ## Trust boundary
