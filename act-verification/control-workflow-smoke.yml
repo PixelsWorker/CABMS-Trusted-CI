@@ -55,6 +55,8 @@ jobs:
           mkdir -p /tmp/npm-cache
           chown -R 65534:65534 /tmp/candidate /tmp/candidate-tampered /tmp/candidate-postinstall-tampered /tmp/candidate-source-tampered /tmp/candidate-home /tmp/aqa /tmp/browser /tmp/npm-cache
           for repo in /tmp/candidate /tmp/candidate-source-tampered; do chown -R root:root "$repo/.git"; chmod -R a-w "$repo/.git"; done
+          chown root:65534 /tmp/candidate /tmp/candidate-source-tampered
+          chmod 3770 /tmp/candidate /tmp/candidate-source-tampered
           chown root:root /tmp/sanitized
           chmod 700 /tmp/sanitized
 
@@ -76,6 +78,12 @@ jobs:
           bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
           run_candidate npm ci --offline --no-audit --no-fund
           test "$(cat /tmp/candidate/install-script-ran)" = yes
+          if run_candidate mv /tmp/candidate/.git /tmp/candidate/.git-candidate-moved 2>/dev/null; then
+            echo "candidate unexpectedly renamed root-owned Git metadata" >&2
+            exit 19
+          fi
+          test -d /tmp/candidate/.git
+          test ! -e /tmp/candidate/.git-candidate-moved
           test "$(run_candidate git -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"
           run_candidate git -C /tmp/candidate diff --exit-code HEAD --
           test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"

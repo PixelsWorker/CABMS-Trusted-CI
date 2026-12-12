@@ -62,6 +62,8 @@ jobs:
           chown -R 65534:65534 /tmp/candidate /tmp/candidate-tampered /tmp/candidate-home /tmp/aqa /tmp/browser /tmp/npm-cache
           chown -R root:root /tmp/candidate/.git
           chmod -R a-w /tmp/candidate/.git
+          chown root:65534 /tmp/candidate
+          chmod 3770 /tmp/candidate
           chown root:root /tmp/sanitized
           chmod 700 /tmp/sanitized
 
@@ -123,6 +125,25 @@ jobs:
           bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
           run_candidate npm ci --offline --no-audit --no-fund
           test "$(cat /tmp/candidate/install-script-ran)" = yes
+          run_candidate python3 - <<'PY'
+          import errno, os, stat
+          repo = "/tmp/candidate"
+          parent = os.stat(repo)
+          git_dir = os.lstat(os.path.join(repo, ".git"))
+          if parent.st_uid != 0 or parent.st_gid != 65534 or stat.S_IMODE(parent.st_mode) != 0o3770:
+              raise SystemExit("candidate parent is not root-owned sticky group-writable")
+          if git_dir.st_uid != 0 or not stat.S_ISDIR(git_dir.st_mode):
+              raise SystemExit("Git metadata is not a root-owned directory")
+          try:
+              os.rename(os.path.join(repo, ".git"), os.path.join(repo, ".git-candidate-moved"))
+          except OSError as error:
+              if error.errno not in (errno.EACCES, errno.EPERM):
+                  raise
+          else:
+              raise SystemExit("candidate renamed root-owned Git metadata")
+          if not os.path.isdir(os.path.join(repo, ".git")) or os.path.lexists(os.path.join(repo, ".git-candidate-moved")):
+              raise SystemExit("Git metadata changed after the denied rename")
+          PY
           test "$(run_candidate git -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"
           run_candidate git -C /tmp/candidate diff --exit-code HEAD --
           test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"

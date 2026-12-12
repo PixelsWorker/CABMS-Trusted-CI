@@ -24,6 +24,7 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.ok(workflow.indexOf("chmod -R a-w /tmp/candidate/.git") < install, "candidate install scripts must not mutate the immutable Git checkout");
   assert.ok(workflow.indexOf('git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
   assert.match(workflow, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
+  assert.match(workflow, /chown root:65534 \/tmp\/candidate[\s\S]*chmod 3770 \/tmp\/candidate/);
   assert.doesNotMatch(workflow, /safe\.directory=\*/);
   assert.match(workflow, /env -i HOME=\/tmp\/candidate-home CI=true/);
   assert.match(workflow, /lock_runner_path "\$GITHUB_WORKSPACE"/);
@@ -50,6 +51,8 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(hostedProbe, /chmod -R a\+rX \/tmp\/node-toolchain/);
   assert.match(hostedProbe, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
   assert.match(hostedProbe, /chmod -R a-w \/tmp\/candidate\/\.git/);
+  assert.match(hostedProbe, /chown root:65534 \/tmp\/candidate[\s\S]*chmod 3770 \/tmp\/candidate/);
+  assert.match(hostedProbe, /os\.rename\(os\.path\.join\(repo, "\.git"\), os\.path\.join\(repo, "\.git-candidate-moved"\)\)/);
   assert.match(hostedProbe, /run_candidate python3 - <<'PY'[\s\S]*import struct, zlib[\s\S]*\/tmp\/browser\/failure\.png/);
   const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.match(controllerCi, /--cap-drop ALL[\s\S]*--cap-add DAC_OVERRIDE/);

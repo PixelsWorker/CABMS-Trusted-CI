@@ -112,6 +112,8 @@ jobs:
           chown -R 65534:65534 /tmp/candidate
           chown -R root:root /tmp/candidate/.git
           chmod -R a-w /tmp/candidate/.git
+          chown root:65534 /tmp/candidate
+          chmod 3770 /tmp/candidate
           mkdir -p /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
           chown -R 65534:65534 /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
           mkdir -p /tmp/cabms-sanitized
