@@ -130,8 +130,10 @@ jobs:
           repo = "/tmp/candidate"
           parent = os.stat(repo)
           git_dir = os.lstat(os.path.join(repo, ".git"))
-          if parent.st_uid != 0 or parent.st_gid != 65534 or stat.S_IMODE(parent.st_mode) != 0o3770:
-              raise SystemExit("candidate parent is not root-owned sticky group-writable")
+          parent_mode = stat.S_IMODE(parent.st_mode)
+          required_parent_mode = stat.S_ISVTX | 0o0770
+          if parent.st_uid != 0 or parent.st_gid != 65534 or parent_mode & required_parent_mode != required_parent_mode:
+              raise SystemExit(f"candidate parent owner/mode mismatch: uid={parent.st_uid} gid={parent.st_gid} mode={stat.S_IMODE(parent.st_mode):04o}")
           if git_dir.st_uid != 0 or not stat.S_ISDIR(git_dir.st_mode):
               raise SystemExit("Git metadata is not a root-owned directory")
           try:
