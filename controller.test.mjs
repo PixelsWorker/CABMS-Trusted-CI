@@ -181,7 +181,7 @@ function controllerHarness({ currentPullRequest, dispatchFailures = 0, ambiguous
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input);
     const method = init.method ?? "GET";
-    calls.push({ path: url.pathname, method, body: init.body ? JSON.parse(init.body) : undefined });
+    calls.push({ path: url.pathname, method, redirect: init.redirect, body: init.body ? JSON.parse(init.body) : undefined });
     if (/^\/app\/installations\/111\/access_tokens$/.test(url.pathname) && method === "POST") {
       return Response.json({ token: "install-scoped" });
     }
@@ -287,6 +287,8 @@ test("controller dispatches a future dev PR and deduplicates webhook redelivery"
     const duplicate = await route(harness.signedRequest(), harness.env);
     assert.equal(first.status, 202);
     assert.equal(duplicate.status, 202);
+    assert.ok(harness.calls.length > 0);
+    assert.ok(harness.calls.every((call) => call.redirect === "manual"));
     assert.deepEqual(await duplicate.json(), { accepted: true, duplicate: true });
     assert.equal(harness.createdCheckRuns, 1);
     assert.equal(harness.calls.filter((call) => call.path.endsWith("/dispatches")).length, 1);
