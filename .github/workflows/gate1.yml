@@ -176,6 +176,7 @@ jobs:
               env -i HOME=/tmp/candidate-home CI=true \
                 PATH=/tmp/node-toolchain/node-v24.15.0-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
                 PYTHONPATH=/tmp/python-toolchain/site-packages npm_config_cache=/tmp/npm-cache \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/tmp/candidate \
                 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright CABMS_CHROME_PATH="$CHROME_PATH" \
                 CABMS_QA_TRUSTED_ROOT=/tmp/cabms-trusted/inputs/trusted-check-inputs \
                 CABMS_COMPLIANCE_BROWSER_OUTPUT=/tmp/cabms-browser-receipts CABMS_RUN_COMPLIANCE_BROWSER=1 \
@@ -221,8 +222,8 @@ jobs:
 
           run_candidate npm ci --no-audit --no-fund
           pkill -KILL -u 65534 || true
-          test "$(git -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
-          git -C /tmp/candidate diff --exit-code "$HEAD_SHA" --
+          test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
+          git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code "$HEAD_SHA" --
           python3 /tmp/cabms-trusted/inputs/trusted-check-inputs/qa/cabms_verify_migrations.py
           policy_status=0
           if run_candidate python3 /tmp/cabms-trusted/inputs/aqa-runner/universal-adversarial-qa/qa/aqa.py ci \

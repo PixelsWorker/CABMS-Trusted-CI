@@ -6,8 +6,8 @@ import { GateState, route } from "./src/index.mjs";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 
 test("trusted workflow verifies migration bytes before candidate install scripts and isolates runner inputs", () => {
-  const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8");
-  const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8");
+  const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
   const firstMigrationCheck = workflow.indexOf("cabms_verify_migrations.py");
   const install = workflow.indexOf("run_candidate npm ci");
@@ -22,15 +22,17 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(workflow, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
   assert.match(workflow, /chmod -R a\+rX \/tmp\/node-toolchain/);
   assert.ok(workflow.indexOf("chmod -R a-w /tmp/candidate/.git") < install, "candidate install scripts must not mutate the immutable Git checkout");
-  assert.ok(workflow.indexOf('git -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
+  assert.ok(workflow.indexOf('git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code "$HEAD_SHA" --') > install, "tracked candidate source must remain the reviewed commit after npm ci");
+  assert.match(workflow, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
+  assert.doesNotMatch(workflow, /safe\.directory=\*/);
   assert.match(workflow, /env -i HOME=\/tmp\/candidate-home CI=true/);
   assert.match(workflow, /lock_runner_path "\$GITHUB_WORKSPACE"/);
   assert.match(workflow, /awk -F '\\t' -v path="\$resolved" '\$3 == path \{ found=1 \} END \{ exit found \? 0 : 1 \}'/);
   assert.doesNotMatch(workflow, /grep -Fq .*mount_locks/);
   assert.match(workflow, /\/var\/run\/docker\.sock/);
   assert.match(workflow, /sha256sum -c -/);
-  const hostedProbe = readFileSync(fileURLToPath(new URL("./act-verification/hosted-isolation-probe.yml", import.meta.url)), "utf8");
-  const registeredProbe = readFileSync(fileURLToPath(new URL("./.github/workflows/hosted-isolation-probe.yml", import.meta.url)), "utf8");
+  const hostedProbe = readFileSync(fileURLToPath(new URL("./act-verification/hosted-isolation-probe.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  const registeredProbe = readFileSync(fileURLToPath(new URL("./.github/workflows/hosted-isolation-probe.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.equal(registeredProbe, hostedProbe, "registered disposable probe must match its reviewed source");
   assert.match(hostedProbe, /readable_processes/);
   assert.match(hostedProbe, /run\/containerd\/containerd\.sock/);
@@ -46,8 +48,10 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   assert.match(hostedProbe, /44836872d9aec49f1e6b52a9a922872db9a2b02d235a616a5681b6a85fec8d89/);
   assert.match(hostedProbe, /\(umask 022; tar --no-same-owner --no-same-permissions -xzf "\/tmp\/\$NODE_ARCHIVE"/);
   assert.match(hostedProbe, /chmod -R a\+rX \/tmp\/node-toolchain/);
+  assert.match(hostedProbe, /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe\.directory GIT_CONFIG_VALUE_0=\/tmp\/candidate/);
+  assert.match(hostedProbe, /chmod -R a-w \/tmp\/candidate\/\.git/);
   assert.match(hostedProbe, /run_candidate python3 - <<'PY'[\s\S]*import struct, zlib[\s\S]*\/tmp\/browser\/failure\.png/);
-  const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8");
+  const controllerCi = readFileSync(fileURLToPath(new URL("./.github/workflows/controller-ci.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.match(controllerCi, /--cap-drop ALL[\s\S]*--cap-add DAC_OVERRIDE/);
   assert.match(controllerCi, /chown -R 65534:65534 \/tmp\/controller-home \/tmp\/controller-pycache/);
   assert.match(controllerCi, /setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all[\s\S]*--reuid=65534 --regid=65534 --clear-groups/);

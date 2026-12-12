@@ -66,7 +66,7 @@ jobs:
           run_candidate() {
             setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
               --reuid=65534 --regid=65534 --clear-groups \
-              env -i HOME=/tmp/candidate-home CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin npm_config_cache=/tmp/npm-cache "$@"
+              env -i HOME=/tmp/candidate-home CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin npm_config_cache=/tmp/npm-cache GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/tmp/candidate "$@"
           }
           if bash /tmp/trusted/verify-migrations.sh /tmp/candidate-tampered/migrations; then
             echo "tampered candidate unexpectedly passed the trusted migration check" >&2
@@ -76,6 +76,8 @@ jobs:
           bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
           run_candidate npm ci --offline --no-audit --no-fund
           test "$(cat /tmp/candidate/install-script-ran)" = yes
+          test "$(run_candidate git -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"
+          run_candidate git -C /tmp/candidate diff --exit-code HEAD --
           test "$(git -c safe.directory=/tmp/candidate -C /tmp/candidate rev-parse HEAD)" = "$(cat /tmp/candidate.expected-head)"
           git -c safe.directory=/tmp/candidate -C /tmp/candidate diff --exit-code HEAD --
           bash /tmp/trusted/verify-migrations.sh /tmp/candidate/migrations
