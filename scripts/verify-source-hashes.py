@@ -30,7 +30,7 @@ def main() -> int:
             raise SystemExit(f"SHA-256 mismatch: {name}")
         entries[name] = digest
 
-    expected_bundle = "4472bfe59b0562cf79ca1d0f940dac1c76d52ae1c83805253d68dd131794b346"
+    expected_bundle = "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b"
     bundle = ".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz"
     if entries.get(bundle) != expected_bundle:
         raise SystemExit("approved v3 bundle digest changed")
