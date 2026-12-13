@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz
-          BUNDLE_SHA256=edeefa0007401688ff489ad77c361334f25fee3c5b7d6abae78118d177d63d6d
+          BUNDLE_SHA256=4472bfe59b0562cf79ca1d0f940dac1c76d52ae1c83805253d68dd131794b346
           AQA_SHA256=b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce
           echo "$BUNDLE_SHA256  $BUNDLE" | sha256sum -c -
           rm -rf /tmp/cabms-gate-inputs
@@ -100,12 +100,18 @@ jobs:
           PYTHONPATH=/tmp/python-toolchain/site-packages python3 --version
 
           git init /tmp/candidate
-          git -C /tmp/candidate -c credential.helper= fetch --no-tags --filter=blob:none \
+          git -C /tmp/candidate -c credential.helper= fetch --no-tags \
             https://github.com/PixelsWorker/CABMS.git "$BASE_SHA" "$HEAD_SHA"
           git -C /tmp/candidate checkout --detach "$HEAD_SHA"
           test "$(git -C /tmp/candidate rev-parse HEAD)" = "$HEAD_SHA"
           git -C /tmp/candidate cat-file -e "$BASE_SHA^{commit}"
           git -C /tmp/candidate merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null
+          missing_objects=$(git -C /tmp/candidate rev-list --objects --missing=print "$BASE_SHA" "$HEAD_SHA" | sed -n '/^?/p')
+          if [[ -n "$missing_objects" ]]; then
+            echo "candidate object graph is incomplete before read-only isolation" >&2
+            exit 16
+          fi
+          git -C /tmp/candidate fsck --full --no-reflogs
           test -z "$(git -C /tmp/candidate status --porcelain=v1 --untracked-files=all)"
           cd /tmp/candidate
           python3 /tmp/cabms-trusted/inputs/trusted-check-inputs/qa/cabms_verify_migrations.py
