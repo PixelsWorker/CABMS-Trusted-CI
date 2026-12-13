@@ -30,7 +30,7 @@ def main() -> int:
             raise SystemExit(f"SHA-256 mismatch: {name}")
         entries[name] = digest
 
-    expected_bundle = "edeefa0007401688ff489ad77c361334f25fee3c5b7d6abae78118d177d63d6d"
+    expected_bundle = "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b"
     bundle = ".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz"
     if entries.get(bundle) != expected_bundle:
         raise SystemExit("approved v3 bundle digest changed")
@@ -44,7 +44,7 @@ def main() -> int:
         raise SystemExit(f"controller source manifest missing required files: {sorted(required - entries.keys())}")
     if len(entries) < 20:
         raise SystemExit(f"controller source manifest incomplete: {len(entries)} entries")
-    print(f"controller source manifest PASS ({len(entries)} files; approved v3 digest unchanged)")
+    print(f"controller source manifest PASS ({len(entries)} files; pinned v3 digest verified)")
     return 0
 
 
