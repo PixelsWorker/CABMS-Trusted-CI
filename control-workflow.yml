@@ -23,8 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz
-          BUNDLE_SHA256=a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b
+          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz
+          BUNDLE_SHA256=15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7
           AQA_SHA256=b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce
           echo "$BUNDLE_SHA256  $BUNDLE" | sha256sum -c -
           rm -rf /tmp/cabms-gate-inputs
@@ -60,6 +60,19 @@ jobs:
         --security-opt no-new-privileges --read-only
         --tmpfs /tmp:rw,exec,nosuid,nodev,size=4g
     steps:
+      - name: Initialize root-owned sanitizer output
+        shell: bash
+        run: |
+          set -euo pipefail
+          path=/tmp/cabms-sanitized
+          if [[ -e "$path" || -L "$path" ]]; then
+            echo "sanitizer output path must start absent" >&2
+            exit 1
+          fi
+          install -d -o root -g root -m 700 "$path"
+          [[ -d "$path" && ! -L "$path" ]]
+          [[ "$(stat -c '%u:%g:%a' "$path")" == "0:0:700" ]]
+
       - name: Download verified inputs from this workflow run
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
         with:
@@ -122,9 +135,6 @@ jobs:
           chmod 3770 /tmp/candidate
           mkdir -p /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
           chown -R 65534:65534 /tmp/candidate-home /tmp/npm-cache /tmp/cabms-browser-receipts /tmp/aqa-report
-          mkdir -p /tmp/cabms-sanitized
-          chown root:root /tmp/cabms-sanitized
-          chmod 700 /tmp/cabms-sanitized
           chmod -R a-w /tmp/cabms-trusted /tmp/node-toolchain /tmp/python-toolchain
           rm -rf "$GITHUB_WORKSPACE/trusted-gate-inputs"
 

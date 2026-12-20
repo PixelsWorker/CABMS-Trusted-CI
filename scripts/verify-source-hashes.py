@@ -30,21 +30,24 @@ def main() -> int:
             raise SystemExit(f"SHA-256 mismatch: {name}")
         entries[name] = digest
 
-    expected_bundle = "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b"
-    bundle = ".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz"
-    if entries.get(bundle) != expected_bundle:
-        raise SystemExit("approved v3 bundle digest changed")
+    expected_bundles = {
+        ".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz": "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b",
+        ".ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz": "15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7",
+    }
+    if any(entries.get(name) != digest for name, digest in expected_bundles.items()):
+        raise SystemExit("trusted bundle digest changed")
     required = {
         ".github/workflows/gate1.yml",
         ".github/workflows/hosted-isolation-probe.yml",
         ".github/workflows/controller-ci.yml",
         "scripts/verify-source-hashes.py",
+        *expected_bundles,
     }
     if not required.issubset(entries):
         raise SystemExit(f"controller source manifest missing required files: {sorted(required - entries.keys())}")
     if len(entries) < 20:
         raise SystemExit(f"controller source manifest incomplete: {len(entries)} entries")
-    print(f"controller source manifest PASS ({len(entries)} files; pinned v3 digest verified)")
+    print(f"controller source manifest PASS ({len(entries)} files; v3 preserved and v4 pinned)")
     return 0
 
 
