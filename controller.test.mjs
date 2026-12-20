@@ -3,12 +3,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { GateState, route } from "./src/index.mjs";
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 
 test("trusted workflow verifies migration bytes before candidate install scripts and isolates runner inputs", () => {
   const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
+  const bundlePath = ".ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz";
+  const bundle = readFileSync(fileURLToPath(new URL(bundlePath, import.meta.url)));
+  const bundleDigest = createHash("sha256").update(bundle).digest("hex");
+  assert.ok(workflow.includes(`BUNDLE=${bundlePath}`));
+  assert.ok(workflow.includes(`BUNDLE_SHA256=${bundleDigest}`), "workflow must pin the exact v4 bundle bytes");
+  const sanitizerInit = workflow.indexOf("name: Initialize root-owned sanitizer output");
+  const artifactDownload = workflow.indexOf("name: Download verified inputs from this workflow run");
+  assert.ok(sanitizerInit >= 0 && sanitizerInit < artifactDownload, "sanitizer output must exist before preparation can fail");
+  assert.match(workflow, /install -d -o root -g root -m 700 "\$path"/);
+  assert.match(workflow, /stat -c '%u:%g:%a' "\$path"[\s\S]*0:0:700/);
+  assert.doesNotMatch(workflow, /mkdir -p \/tmp\/cabms-sanitized/);
+  assert.match(workflow, /name: Stop candidate processes and sanitize failure evidence\n        if: always\(\)/);
   const firstMigrationCheck = workflow.indexOf("cabms_verify_migrations.py");
   const install = workflow.indexOf("run_candidate npm ci");
   assert.match(workflow, /--cap-drop ALL --cap-add DAC_OVERRIDE/);
