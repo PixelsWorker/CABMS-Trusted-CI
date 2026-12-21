@@ -1,6 +1,6 @@
 # CABMS Trusted CI controller correction review
 
-**State (2026-12-20):** The v4 repair is prepared locally and remains uncommitted, unpublished, and undeployed. The existing Worker/App and a real hosted Gate 1 run have been observed; that run did not reach the eight-check policy.
+**State (2026-12-21):** Trusted CI v4 promotion is accepted. The local v5 remediation candidate remains uncommitted, unpublished, unpromoted, and undeployed pending independent manager review.
 
 ## 2026-12-20 v4 provenance approval and preparation
 
@@ -79,4 +79,16 @@ The local Windows checkout uses CRLF conversion for text files; the source-hash 
 
 The callback URL variable is present as an HTTPS base URL and the workflow appends `/v1/complete`. The GitHub callback secret is write-only and no authoritative secret value is accessible; Wrangler is unavailable, so Cloudflare secret state could not be verified or changed. The original controller attempt ID is absent from the failed run logs and check-run metadata; no completion callback was sent. Credential synchronization and failure reconciliation remain blocked.
 
-These are local preparation receipts only. The `0032` re-pin is approved for the v4 inventory after the exact-diff condition was verified. Other review, publication, and promotion gates remain open.
+The callback and promotion notes above record the 2026-12-20 state and were superseded by subsequent accepted recovery and v4 promotion. They are retained as historical evidence; they do not describe the current v5 candidate.
+
+## 2026-12-21 local v5 remediation
+
+- Confirmed the v4 mandatory whitespace failure under the pinned Linux image and actual unprivileged checkout model: UID/GID 65534, root-owned read-only `.git`, dropped candidate capabilities, read-only container root, and a bounded writable `/tmp`. The built-in Git check passed; the v4 check failed with exit 129 because AQA's scrubbed environment removed the fixed `GIT_CONFIG_*` variables. The stderr began `warning: Not a git repository`.
+- The v5 policy changes only the mandatory command to `git -c safe.directory=/tmp/candidate diff --check {base}...HEAD`. The setting is controller-owned, exact-path only, and does not permit wildcard or arbitrary Git configuration passthrough. A clean candidate passes; a disposable commit with deliberate trailing whitespace still fails with exit 2.
+- The trusted sanitizer now derives check names, commands, working directories, and log paths from the root-owned policy and fixed report layout. It rejects unsafe paths, symlinks, special files, and oversized inputs; limits failed-check output to 64 KiB per file, 1 MiB aggregate, and 32 files; strips terminal controls; and redacts common credential patterns. Diagnostics are explicitly labeled as untrusted report/log content.
+- v3 (`a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b`) and v4 (`15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7`) remain unchanged. The deterministic v5 successor is pinned at `a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf`; its exact 42-migration inventory, accepted `0032` provenance, and `0036` exclusion are retained.
+- Pinned-container controller suite: 17 passed, 0 failed on Node v24.15.0 / Python 3.12.3.
+- Canonical-LF source manifest verification: all 24 listed files passed, including the immutable v3/v4 archives and v5 digest.
+- Pinned-container sanitizer integration: actionable failure output retained; secret values and terminal controls removed; an attacker-supplied traversal path and symlink were not copied; output remained root-owned mode 0700 with files mode 0600.
+- Pinned-container migration validation: 42 canonical hashes verified; 8 adversarial inventory tests passed; the eight required checks and policy provenance verified; 3 approved fixture files verified.
+- No application candidate was edited, and no commit, push, merge, promotion, deployment, migration execution, credential change, or hosted Gate 1 re-run was performed. v5 remains for separate publication and promotion approval.
