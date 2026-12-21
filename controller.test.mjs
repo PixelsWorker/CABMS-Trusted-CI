@@ -10,14 +10,15 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
-  const bundlePath = ".ci/trusted-qa/cabms-trusted-ci-gate1-v5.tar.gz";
+  const bundlePath = ".ci/trusted-qa/cabms-trusted-ci-gate1-v6.tar.gz";
   const bundle = readFileSync(fileURLToPath(new URL(bundlePath, import.meta.url)));
   const bundleDigest = createHash("sha256").update(bundle).digest("hex");
   assert.ok(workflow.includes(`BUNDLE=${bundlePath}`));
-  assert.ok(workflow.includes(`BUNDLE_SHA256=${bundleDigest}`), "workflow must pin the exact v5 bundle bytes");
+  assert.ok(workflow.includes(`BUNDLE_SHA256=${bundleDigest}`), "workflow must pin the exact v6 bundle bytes");
   for (const [path, expected] of [
     [".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz", "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b"],
     [".ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz", "15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7"],
+    [".ci/trusted-qa/cabms-trusted-ci-gate1-v5.tar.gz", "a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf"],
   ]) {
     const bytes = readFileSync(fileURLToPath(new URL(path, import.meta.url)));
     assert.equal(createHash("sha256").update(bytes).digest("hex"), expected, `${path} must remain immutable`);

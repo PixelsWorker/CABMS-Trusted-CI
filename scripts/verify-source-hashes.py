@@ -34,6 +34,7 @@ def main() -> int:
         ".ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz": "a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b",
         ".ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz": "15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7",
         ".ci/trusted-qa/cabms-trusted-ci-gate1-v5.tar.gz": "a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf",
+        ".ci/trusted-qa/cabms-trusted-ci-gate1-v6.tar.gz": "e7a2425b4ee6b4e9c5ace142c8480fc0f95e2d1c9189e45389ec41eeb0007255",
     }
     if any(entries.get(name) != digest for name, digest in expected_bundles.items()):
         raise SystemExit("trusted bundle digest changed")
@@ -49,7 +50,7 @@ def main() -> int:
         raise SystemExit(f"controller source manifest missing required files: {sorted(required - entries.keys())}")
     if len(entries) < 20:
         raise SystemExit(f"controller source manifest incomplete: {len(entries)} entries")
-    print(f"controller source manifest PASS ({len(entries)} files; v3/v4 preserved and v5 pinned)")
+    print(f"controller source manifest PASS ({len(entries)} files; v3/v4/v5 preserved and v6 pinned)")
     return 0
 
 

@@ -23,8 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v5.tar.gz
-          BUNDLE_SHA256=a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf
+          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v6.tar.gz
+          BUNDLE_SHA256=e7a2425b4ee6b4e9c5ace142c8480fc0f95e2d1c9189e45389ec41eeb0007255
           AQA_SHA256=b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce
           echo "$BUNDLE_SHA256  $BUNDLE" | sha256sum -c -
           rm -rf /tmp/cabms-gate-inputs
