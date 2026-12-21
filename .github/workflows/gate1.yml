@@ -23,8 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz
-          BUNDLE_SHA256=15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7
+          BUNDLE=.ci/trusted-qa/cabms-trusted-ci-gate1-v5.tar.gz
+          BUNDLE_SHA256=a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf
           AQA_SHA256=b8e535a15e5986ff3da0470147f1f024616c74daabf5344c22d501b40ebef0ce
           echo "$BUNDLE_SHA256  $BUNDLE" | sha256sum -c -
           rm -rf /tmp/cabms-gate-inputs
@@ -259,6 +259,9 @@ jobs:
       - name: Stop candidate processes and sanitize failure evidence
         if: always()
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.client_payload.base_sha }}
+          HEAD_SHA: ${{ github.event.client_payload.head_sha }}
         run: |
           set -euo pipefail
           pkill -KILL -u 65534 || true
@@ -273,8 +276,17 @@ jobs:
               esac
             done < "$mount_locks"
           fi
-          python3 /tmp/cabms-trusted/inputs/controller/sanitize-evidence.py \
-            /tmp/aqa-report /tmp/cabms-browser-receipts /tmp/cabms-sanitized
+          policy=/tmp/cabms-trusted/inputs/policy.linux-ci.json
+          if [ -f "$policy" ] && MERGE_BASE=$(git -c safe.directory=/tmp/candidate \
+            -C /tmp/candidate merge-base "$BASE_SHA" "$HEAD_SHA"); then
+            python3 /tmp/cabms-trusted/inputs/controller/sanitize-evidence.py \
+              /tmp/aqa-report /tmp/cabms-browser-receipts /tmp/cabms-sanitized \
+              "$policy" "$MERGE_BASE"
+          else
+            echo "trusted policy or merge base unavailable; failed-check diagnostics omitted" >&2
+            python3 /tmp/cabms-trusted/inputs/controller/sanitize-evidence.py \
+              /tmp/aqa-report /tmp/cabms-browser-receipts /tmp/cabms-sanitized
+          fi
 
       - name: Upload sanitized detailed reports and browser receipts
         if: always()
