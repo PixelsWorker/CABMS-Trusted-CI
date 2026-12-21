@@ -10,7 +10,7 @@ test("trusted workflow verifies migration bytes before candidate install scripts
   const workflow = readFileSync(fileURLToPath(new URL("./control-workflow.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   const registeredWorkflow = readFileSync(fileURLToPath(new URL("./.github/workflows/gate1.yml", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.equal(registeredWorkflow, workflow, "registered GitHub workflow must match the reviewed source");
-  const bundlePath = ".ci/trusted-qa/cabms-trusted-ci-gate1-v6.tar.gz";
+  const bundlePath = ".ci/trusted-qa/cabms-trusted-ci-gate1-v7.tar.gz";
   const bundle = readFileSync(fileURLToPath(new URL(bundlePath, import.meta.url)));
   const bundleDigest = createHash("sha256").update(bundle).digest("hex");
   assert.ok(workflow.includes(`BUNDLE=${bundlePath}`));
