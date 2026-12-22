@@ -1,4 +1,4 @@
-Controller source package member hashes (SHA-256):
+﻿Controller source package member hashes (SHA-256):
 a4bb67c9000c6306e65d6d073e66933fdd3b379de452244e95379d36eb16493b  .ci/trusted-qa/cabms-trusted-ci-gate1-v3.tar.gz
 15211f11a187bccb8fa3f2a436b8eddfdcd6ceb1f21a46acda5c257c5dd4aaa7  .ci/trusted-qa/cabms-trusted-ci-gate1-v4.tar.gz
 890a25f9fa06e9e2348bf1c0bb3037e1cb98b99c19d0001f7496306ed440da31  src/index.mjs
@@ -16,7 +16,7 @@ a1edcbaa019740cf9359118ca896e7c060b0c8850b00775bca705cf179ad5c30  act-verificati
 837b2b5604a25ce4c01ce98854a45a1cbb22c897482a338cec7e2b300770edd0  act-verification/candidate-fixture/package.json
 ac166e0f64c2e75f659cca13ca7b20cc4680ae15f80f6ce5876b5518b96036f0  act-verification/candidate-fixture/package-lock.json
 6e08bca021388e64f042e68fa1b20d5e369921032d99b4504ac67ccb37caa936  act-verification/docker-readonly-smoke.sh
-609016b8a1445d2c3a65919aab77759ed833b0080593fedb41afba0f6ea1afd5  .github/workflows/gate1.yml
+3caa4f1ee0144726a47c531d0a86cf873be190be34d4f07dfccba45440707357  .github/workflows/gate1.yml
 a1edcbaa019740cf9359118ca896e7c060b0c8850b00775bca705cf179ad5c30  .github/workflows/hosted-isolation-probe.yml
 5a679131d19b0c55428402616bd4dc994e4b1fe02e7ba34f5d9a9617b3e85889  .github/workflows/controller-ci.yml
 f107b955aca470b99e7d5390a6f3216cdd7230ce6f513a850c63ba905ac52243  scripts/verify-source-hashes.py
@@ -25,3 +25,4 @@ a5654024cb258cb022e78ceb60af103b75f59dcc3e2a6405d377a2adc20953cf  .ci/trusted-qa
 fabed424b9ab3a65159e70f6a08e37a5940c73d901c3257fbb1815e640d49fc0  src/sanitize-evidence.test.py
 e7a2425b4ee6b4e9c5ace142c8480fc0f95e2d1c9189e45389ec41eeb0007255  .ci/trusted-qa/cabms-trusted-ci-gate1-v6.tar.gz
 b34ca252567508474ce59f27dcc33531d17bcf9d3436f6d4fa25430ab566c5b0  .ci/trusted-qa/cabms-trusted-ci-gate1-v7.tar.gz
+f71240930ca4d76df06eab30f24bff887ad53b7bc0acc1b97e985aa5ccdfd476  .ci/trusted-qa/cabms-trusted-ci-gate1-v8.tar.gz
